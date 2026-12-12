@@ -600,6 +600,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "emls-zero-trust"
+version = "0.1.0"
+dependencies = [
+ "curve25519-dalek",
+ "emls",
+ "emls-codec",
+ "emls-crypto",
+ "emls-crypto-rustcrypto",
+ "emls-extensions",
+ "emls-test-vectors",
+ "hex",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

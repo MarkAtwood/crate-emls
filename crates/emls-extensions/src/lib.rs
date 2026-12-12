@@ -310,6 +310,10 @@ pub trait Component: core::fmt::Debug + Send + Sync {
     /// commit's AppDataUpdate proposals for it, with their senders, in
     /// commit order.
     ///
+    /// The core calls [`update_in`](Self::update_in), whose default calls
+    /// this; a component that overrides `update_in` need not implement
+    /// it. The default refuses every update.
+    ///
     /// # Errors
     ///
     /// Returns the reason the updates are invalid, which rejects the
@@ -318,7 +322,29 @@ pub trait Component: core::fmt::Debug + Send + Sync {
         &self,
         current: Option<&[u8]>,
         updates: &[(Sender, &[u8])],
-    ) -> core::result::Result<Bytes, emls::error::Refusal>;
+    ) -> core::result::Result<Bytes, emls::error::Refusal> {
+        let _ = (current, updates);
+        Err("an update to a component that accepts none".into())
+    }
+
+    /// [`update`](Self::update), for a component whose new state depends
+    /// on the group before the commit: `before` gives its context and
+    /// ratchet tree, for example to record a member's signature key. The
+    /// default ignores `before` and calls `update`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the updates are invalid, which rejects the
+    /// commit.
+    fn update_in(
+        &self,
+        current: Option<&[u8]>,
+        updates: &[(Sender, &[u8])],
+        before: &Before<'_>,
+    ) -> core::result::Result<Bytes, emls::error::Refusal> {
+        let _ = before;
+        self.update(current, updates)
+    }
 
     /// Checks the data of an AppEphemeral proposal for the component. The
     /// default refuses ephemeral data.
@@ -371,6 +397,28 @@ pub trait Component: core::fmt::Debug + Send + Sync {
     ) -> core::result::Result<(), emls::error::Refusal> {
         let _ = (state, epoch);
         Ok(())
+    }
+}
+
+/// The group before the commit whose AppDataUpdate proposals a
+/// [`Component::update_in`] applies.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct Before<'a> {
+    /// The group context of the epoch the commit ends.
+    pub context: &'a GroupContext,
+    /// That epoch's ratchet tree.
+    pub tree: &'a PublicTree,
+}
+
+impl<'a> Before<'a> {
+    /// Returns the group before a commit, from the context and ratchet
+    /// tree of the epoch it ends: for an application that applies a
+    /// component's updates itself, with the group state it kept from
+    /// before processing the commit.
+    #[must_use]
+    pub const fn new(context: &'a GroupContext, tree: &'a PublicTree) -> Self {
+        Self { context, tree }
     }
 }
 
@@ -451,6 +499,7 @@ impl Config {
         id: ComponentId,
         current: Option<&[u8]>,
         updates: &[(Sender, &[u8])],
+        before: &Before<'_>,
     ) -> Result<Bytes> {
         let last = updates.last().map(|(_, u)| *u).unwrap_or_default();
         match id {
@@ -471,7 +520,7 @@ impl Config {
                     .components
                     .get(&id)
                     .ok_or(rule("an unknown component"))?;
-                component.update(current, updates).map_err(rule)
+                component.update_in(current, updates, before).map_err(rule)
             }
         }
     }
@@ -680,14 +729,17 @@ impl ProposalHandler for UpdateHandler {
         Ok(())
     }
 
+    /// The core applies AppDataUpdates only as a commit's list, through
+    /// [`apply_all`](ProposalHandler::apply_all), which has the group
+    /// before the commit that [`Component::update_in`] needs; this refuses.
     fn apply(
         &self,
-        sender: Sender,
-        body: &[u8],
+        _sender: Sender,
+        _body: &[u8],
         _tree: &mut PublicTree,
-        extensions: &mut Extensions,
+        _extensions: &mut Extensions,
     ) -> Result<()> {
-        apply_updates(&self.0, &[(sender, body)], extensions)
+        Err(rule("AppDataUpdates apply only as a commit's list"))
     }
 
     fn apply_all(
@@ -701,7 +753,12 @@ impl ProposalHandler for UpdateHandler {
         for (sender, body) in proposals {
             self.validate(*sender, body, context, old)?;
         }
-        apply_updates(&self.0, proposals, extensions)
+        apply_updates(
+            &self.0,
+            proposals,
+            &Before { context, tree: old },
+            extensions,
+        )
     }
 }
 
@@ -710,6 +767,7 @@ impl ProposalHandler for UpdateHandler {
 fn apply_updates(
     config: &Config,
     proposals: &[(Sender, &[u8])],
+    before: &Before<'_>,
     extensions: &mut Extensions,
 ) -> Result<()> {
     let mut by_component: Vec<(ComponentId, Vec<(Sender, AppDataOperation)>)> = Vec::new();
@@ -743,7 +801,12 @@ fn apply_updates(
                         AppDataOperation::Remove => None,
                     })
                     .collect();
-                let new = config.update(*id, dictionary.0.get(id).map(Vec::as_slice), &updates)?;
+                let new = config.update(
+                    *id,
+                    dictionary.0.get(id).map(Vec::as_slice),
+                    &updates,
+                    before,
+                )?;
                 dictionary.0.insert(*id, new);
             }
             _ => {

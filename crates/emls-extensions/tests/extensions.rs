@@ -30,9 +30,9 @@ use emls_extensions::content::{
 };
 use emls_extensions::{
     APP_COMPONENTS, APP_DATA_DICTIONARY, APP_DATA_UPDATE, APP_EPHEMERAL, AppDataDictionary,
-    AppDataOperation, AppDataUpdate, AppEphemeral, CONTENT_MEDIA_TYPES, Component, ComponentId,
-    ComponentsList, SAFE_AAD, SafeAad, grease_entry, grease_leaf_support, is_last_resort,
-    leaf_support, mark_last_resort, self_remove,
+    AppDataOperation, AppDataUpdate, AppEphemeral, Before, CONTENT_MEDIA_TYPES, Component,
+    ComponentId, ComponentsList, SAFE_AAD, SafeAad, grease_entry, grease_leaf_support,
+    is_last_resort, leaf_support, mark_last_resort, self_remove,
 };
 use emls_test_vectors::TestRng;
 
@@ -124,14 +124,6 @@ thread_local! {
 struct Recorder;
 
 impl Component for Recorder {
-    fn update(
-        &self,
-        _: Option<&[u8]>,
-        _: &[(Sender, &[u8])],
-    ) -> core::result::Result<Vec<u8>, emls::error::Refusal> {
-        Err("the component keeps no state".into())
-    }
-
     fn ephemeral(
         &self,
         _sender: Sender,
@@ -139,6 +131,26 @@ impl Component for Recorder {
     ) -> core::result::Result<(), emls::error::Refusal> {
         RECORDED_DATA.with_borrow_mut(|d| d.push(data.to_vec()));
         Ok(())
+    }
+}
+
+/// A component that sees the group before the commit, [`Stamp`].
+const STAMP: ComponentId = ComponentId(0x8002);
+
+/// A component whose state is the epoch and member count of the group
+/// before the commit that last updated it, as two big-endian `u64`s.
+#[derive(Debug)]
+struct Stamp;
+
+impl Component for Stamp {
+    fn update_in(
+        &self,
+        _: Option<&[u8]>,
+        _: &[(Sender, &[u8])],
+        before: &Before<'_>,
+    ) -> core::result::Result<Vec<u8>, emls::error::Refusal> {
+        let members = before.tree.leaves().count() as u64;
+        Ok([before.context.epoch.to_be_bytes(), members.to_be_bytes()].concat())
     }
 }
 
@@ -151,6 +163,7 @@ fn registry() -> Registry {
             (LOG, Arc::new(Log) as Arc<dyn Component>),
             (RECORDED, Arc::new(Recorder)),
             (APP_ACK, Arc::new(AppAckComponent)),
+            (STAMP, Arc::new(Stamp)),
         ],
     );
     registry
@@ -286,7 +299,7 @@ fn alice_and_bob(env: &Env<'_>, rng: &mut TestRng, extensions: Extensions) -> (M
 /// Alice's group with context `extensions`; her leaf supports the log
 /// component.
 fn create(env: &Env<'_>, rng: &mut TestRng, extensions: Extensions) -> emls::Result<Member> {
-    let leaf = Extensions(vec![leaf_support(&[LOG], &[]).expect("encodes")]);
+    let leaf = Extensions(vec![leaf_support(&[LOG, STAMP], &[]).expect("encodes")]);
     create_with(env, rng, extensions, leaf)
 }
 
@@ -329,7 +342,7 @@ fn create_with(
 
 /// Adds Bob to Alice's group; his leaf supports the log component.
 fn add_bob(env: &Env<'_>, rng: &mut TestRng, alice: Member) -> (Member, Member) {
-    let leaf = Extensions(vec![leaf_support(&[LOG], &[]).expect("encodes")]);
+    let leaf = Extensions(vec![leaf_support(&[LOG, STAMP], &[]).expect("encodes")]);
     add_bob_with(env, rng, alice, leaf)
 }
 
@@ -449,6 +462,43 @@ fn updates_apply_in_order_without_a_path() {
         .process(&env, &out.message, &NoPsks)
         .expect("Bob follows");
     assert_eq!(log_state(&bob.group), None);
+}
+
+/// A component's `update_in` sees the group before the commit: a commit
+/// in epoch 1 of a two-member group stamps epoch 1 and two members, for
+/// the committer and the receiver alike.
+#[test]
+fn a_component_sees_the_group_before_the_commit() {
+    let registry = registry();
+    let env = Env {
+        crypto: &RustCryptoProvider,
+        registry: &registry,
+        now: 1,
+    };
+    let rng = &mut TestRng::new(1);
+    let (mut alice, mut bob) =
+        alice_and_bob(&env, rng, Extensions(vec![dictionary(&[STAMP], None)]));
+    let epoch = alice.group.state().context().epoch;
+    let out = alice
+        .commit(
+            &env,
+            rng,
+            vec![update(STAMP, AppDataOperation::Update(Vec::new()))],
+        )
+        .expect("commits");
+    let _ = bob
+        .group
+        .process(&env, &out.message, &NoPsks)
+        .expect("Bob follows");
+    let _ = alice.group.merge(out.staged).expect("merges");
+    let stamp = |g: &Group| {
+        AppDataDictionary::from_extensions(&g.state().context().extensions)
+            .expect("decodes")
+            .and_then(|d| d.0.get(&STAMP).cloned())
+    };
+    let want = [epoch.to_be_bytes(), 2u64.to_be_bytes()].concat();
+    assert_eq!(stamp(&alice.group), Some(want));
+    assert_eq!(stamp(&bob.group), stamp(&alice.group));
 }
 
 /// A component's epoch check sees its state in every settled epoch: a
@@ -1163,7 +1213,8 @@ fn safe_aad_is_checked_on_every_path() {
         now: 1,
     };
     let rng = &mut TestRng::new(31);
-    let (mut alice, mut bob) = alice_and_bob(&env, rng, Extensions(vec![dictionary(&[], None)]));
+    let (mut alice, mut bob) =
+        alice_and_bob(&env, rng, Extensions(vec![dictionary(&[STAMP], None)]));
     let require = update(
         SAFE_AAD,
         AppDataOperation::Update(ComponentsList(vec![]).to_bytes().expect("encodes")),
@@ -1939,4 +1990,12 @@ fn a_cached_proposal_the_epoch_check_refuses_is_skipped() {
     let _ = alice.group.merge(out.staged).expect("merges");
     assert_eq!(log_state(&alice.group).as_deref(), Some(&b"abc"[..]));
     assert_eq!(log_state(&bob.group), log_state(&alice.group));
+}
+
+/// A component that implements neither `update` nor `update_in` refuses
+/// every update through the defaults.
+#[test]
+fn default_update_refuses() {
+    let updates: &[(Sender, &[u8])] = &[(Sender::Member(emls::tree::LeafIndex(0)), b"x")];
+    assert!(Recorder.update(None, updates).is_err());
 }

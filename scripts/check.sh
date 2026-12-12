@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Crates that must build without std (tenet 3).
-NO_STD_CRATES=(emls-codec emls-crypto emls-crypto-rustcrypto emls emls-driver emls-semiprivate emls-extensions emls-ratchet-tree-options emls-targeted emls-didwebvh emls-x509 emls-tree-health)
+NO_STD_CRATES=(emls-codec emls-crypto emls-crypto-rustcrypto emls emls-driver emls-semiprivate emls-extensions emls-ratchet-tree-options emls-targeted emls-didwebvh emls-x509 emls-tree-health emls-zero-trust)
 NO_STD_TARGET=thumbv7em-none-eabi
 # WebAssembly: the same crates build for the browser target, and the
 # core's tests run under WASI in wasmtime. WASI rather than

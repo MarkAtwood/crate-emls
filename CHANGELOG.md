@@ -228,6 +228,11 @@ follows is what it contains.
 - An `emls-extensions` component can check each settled epoch with its
   own state (`Component::validate_epoch`), for invariants its updates
   alone cannot see, such as every member having a role.
+- A component whose new state depends on the group before the commit,
+  such as one that records a member's signature key, implements
+  `Component::update_in`, which also receives that epoch's context and
+  ratchet tree (`Before`), and need not implement `Component::update`,
+  whose default refuses.
 - Credential checks get the time and the reason: `validate_leaf`,
   `validate_successor`, `emls-x509`'s `ChainVerifier` and the
   multi-credential `BindingValidator` receive a `LeafCheck` with your
@@ -281,6 +286,18 @@ follows is what it contains.
   lets members replace a group's external receivers by an AppDataUpdate,
   to add a hub or revoke one whose key leaked, and refuses a group or
   commit whose receivers list does not decode.
+- `emls-zero-trust` (experimental, draft-atwood-mls-zero-trust-services):
+  the commit-reveal component, with which group members fix their inputs
+  before any is seen and derive random output that no member controls,
+  and blame those who hold a run up; and the public key run component,
+  rounds of signed contributions that every member checks, with its
+  profiles over ristretto255: secure sum, which totals members' private
+  numbers; boardroom ballot and anonymous veto, self-tallying votes; and
+  shuffle and deal, mental poker. Uniform integers and shuffles derived
+  from a commit-reveal run (draft-atwood-mls-zt-randomness). Ahead of
+  the draft, every signature and commitment in a run also binds the epoch
+  the run opened in, so none can be replayed into a later run that reuses
+  its ID. JSON test vectors are in its `tests/vectors`.
 - Kotlin bindings for the member role, through UniFFI, in
   `bindings/uniffi`. A store refuses a `ChangeSet` marked `create` when the group
   is already stored (`AlreadyExists`), so a Welcome reusing the ID of a

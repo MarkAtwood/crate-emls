@@ -1,0 +1,35 @@
+[package]
+name = "emls-zero-trust"
+description = "Serverless zero-trust services for emls groups: commit-reveal and public key runs (draft-atwood-mls-zero-trust-services), no_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-zero-trust"
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+readme = "README.md"
+
+[dependencies]
+emls = { workspace = true }
+emls-codec = { workspace = true }
+emls-crypto = { workspace = true }
+emls-extensions = { workspace = true }
+# ristretto255 (RFC 9496) for the ballot, veto and deal profiles.
+curve25519-dalek = { workspace = true, features = ["alloc", "precomputed-tables", "zeroize"] }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+emls-crypto-rustcrypto = { workspace = true }
+emls-test-vectors = { workspace = true }
+hex = { workspace = true }
+serde_json = { workspace = true }

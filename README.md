@@ -74,6 +74,7 @@ and [`docs/openmls-critique.md`](docs/openmls-critique.md).
 | [`emls-x509`](crates/emls-x509) | X.509 credentials; you supply the chain verifier |
 | [`emls-didwebvh`](crates/emls-didwebvh) | did:webvh credentials; you supply the log verifier |
 | [`emls-tree-health`](crates/emls-tree-health) | Measures of a ratchet tree's shape: resolution sizes, commit costs, whose update would help most |
+| [`emls-zero-trust`](crates/emls-zero-trust) | Experimental. Serverless zero-trust services: commit-reveal randomness, secure sum, ballots, vetoes, and shuffle and deal |
 
 Two more crates support testing and aren't published: `emls-test-vectors`
 and `emls-didwebvh-verify`. Kotlin bindings, built with UniFFI, are in
@@ -142,6 +143,7 @@ If you're moving from OpenMLS, read
 | [draft-ietf-mls-ratchet-tree-options](https://datatracker.ietf.org/doc/draft-ietf-mls-ratchet-tree-options/) | -02 | `emls-ratchet-tree-options` | |
 | [draft-mahy-mls-semiprivatemessage](https://datatracker.ietf.org/doc/draft-mahy-mls-semiprivatemessage/) | -08 | `emls-semiprivate` | Where the draft is open, the crate docs say how it was read |
 | [draft-atwood-mls-didwebvh-credential](https://datatracker.ietf.org/doc/draft-atwood-mls-didwebvh-credential/) | -01 | `emls-didwebvh` | |
+| draft-atwood-mls-zero-trust-services, with draft-atwood-mls-zt-randomness, -secure-sum, -ballot and -deal | -00 | `emls-zero-trust` | Signatures and commitments also bind the epoch a run opened in |
 | draft-ietf-mls-virtual-clients | -02 | not yet | Waiting for the draft to settle; notes in [`docs/design/virtual-clients.md`](docs/design/virtual-clients.md) |
 
 The working group's test vectors run as part of `cargo test`.
