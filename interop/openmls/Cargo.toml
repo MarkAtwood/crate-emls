@@ -1,0 +1,31 @@
+[package]
+name = "emls-interop-openmls"
+description = "Interoperability tests between emls and OpenMLS"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own, so the main build never compiles OpenMLS.
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+emls = { path = "../../crates/emls" }
+emls-codec = { path = "../../crates/emls-codec" }
+emls-crypto = { path = "../../crates/emls-crypto" }
+emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto" }
+emls-extensions = { path = "../../crates/emls-extensions" }
+emls-test-vectors = { path = "../../crates/emls-test-vectors" }
+openmls = { version = "0.9.2", features = ["extensions-draft", "draft-ietf-mls-pq-ciphersuites"] }
+# `clonable`: a resync test restarts an OpenMLS client with its signature keys.
+openmls_basic_credential = { version = "0.6.0", features = ["clonable", "draft-ietf-mls-pq-ciphersuites"] }
+openmls_rust_crypto = { version = "0.6.0", features = ["extensions-draft", "draft-ietf-mls-pq-ciphersuites"] }
+shake = "0.1.0"
+tls_codec = "0.5.0"
+
+# The tests are shared with ../openmls010, which turns on its feature
+# `openmls-0-10` for what differs under OpenMLS 0.10.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("openmls-0-10"))'] }

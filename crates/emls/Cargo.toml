@@ -1,0 +1,30 @@
+[package]
+name = "emls"
+description = "Sans-IO MLS (RFC 9420) protocol core, no_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls"
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+readme = "README.md"
+
+[dependencies]
+emls-codec = { workspace = true }
+emls-crypto = { workspace = true }
+thiserror = { workspace = true }
+subtle = { workspace = true }
+
+[dev-dependencies]
+emls-test-vectors = { workspace = true }
+emls-crypto-rustcrypto = { workspace = true }
+getrandom = { workspace = true, features = ["sys_rng"] }
+proptest = { workspace = true }
+stats_alloc = { workspace = true }
+
+[lints]
+workspace = true

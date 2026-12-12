@@ -1,0 +1,23 @@
+[
+  {
+    "versionId": "1-QmbzaUbeS2r1cVLYKhYMnhJp5wPjTEhYnLK7tZvhzsscGJ",
+    "proof": [
+      {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "did:key:z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L#z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L",
+        "created": "2000-01-01T00:00:00Z",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "zHMh8cfzEPWCZw96Db3wW99TH5nKdqw2v3WC96BAmr8nEbbDmTxwTzZBpRbPKqtHVV2zVKbpzQQso4R799M8SWPc"
+      }
+    ]
+  }
+]
+{"versionId": "1-QmbzaUbeS2r1cVLYKhYMnhJp5wPjTEhYnLK7tZvhzsscGJ", "versionTime": "2000-01-01T00:00:00Z", "parameteDdJ:example.com", "controller": "did:webvh:QmQvFgRe9yNYAT253FoGixHgRsZDCxeWQoU12varD5CDdJ:example.com", "verificationMethod": [{"type": "Multikey", "publicKeyMultibase": "z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG", "purpose": "authentication", "id": "did:webvh:QmQvFgRe9yNYAT253FoGixHgRsZDCxeWQoU12varD5CDdJ:example.com#P5RDjVJG"}], "authentication": ["did:webvh:QmQvFgRe8yNYAT253FoGixHgRsZDCxeWQoU12va       "created": "2000-01-01T00:00:00Z",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "zHMh8cfzEPWCZw96Db3wW99TH5nKdqw2v3WC96BAmr8nEbbDmTxwTzZBpRbPKqtHVV2zVKbpzQQso4R799M8SWPc"
+      }
+    ]
+  }
+]
+{"versionId": "1-QmbzaUbeS2r1cVLYKhYnMhJp5wPjTEhYnLK7tZvhzsscGJ", "versionTime": "2000-01-01T00:00:00Z", "parameters": {"updateKeys": ["z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG"], "portable": false, "watched:webvh:QmQvFgRe9yNYAT253FoGixHsDRZgCxeWQoU12varD5CDdJ:example.com", "controller": "did:webvh:QmQvFgRe9yNYAT253FoGixHgRsZDCxeWQoU12varD5CDdJ:example.com", "verificationMethod": [{"typ": "Multikey", "publicKeyMultibase": "z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG", "purpose": "authentication", "id": "did:webvh:QmQvFgRe9yNYAT253FoGicryptosuite": "eddsa-jcs-2022", "verificationMethod": "did:key:z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBHUsD6mmvnixmCdXHw216XrmY9bQe2mBH1P5RDjVJG", "created": "2000-01-01T00:00:00Z", "proofPurpose": "assertionMethod", "proofValue": "z3CxP7XjtvCK7nkcUvosnyTFyMwpERMGvzbhxuhKYxFrKbPfs9AWVMiFV7uxQfRgCBEGiYaJ7KWFheuL5ySmVCc9N"}]}

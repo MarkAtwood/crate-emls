@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+authors = ["Mark Atwood"]
+repository = "https://github.com/MarkAtwood/crate-emls"
+keywords = ["mls", "rfc9420", "e2ee", "group-messaging", "sans-io"]
+categories = ["cryptography", "network-programming", "no-std"]
+# Integration tests, examples and proptest regressions use path-only
+# dev-dependencies and data outside the crate, so they cannot build from
+# a published package; they stay in the repository.
+exclude = ["tests/", "examples/", "proptest-regressions/"]
+
+[workspace.dependencies]
+emls-codec = { path = "crates/emls-codec", version = "0.1.0" }
+# The derive and emls-codec define the wire form of derived types together
+# and release in lockstep: the exact pin keeps a codec from resolving to a
+# derive release other than its own.
+emls-codec-derive = { path = "crates/emls-codec-derive", version = "=0.1.0" }
+emls-crypto = { path = "crates/emls-crypto", version = "0.1.0" }
+emls = { path = "crates/emls", version = "0.1.0" }
+emls-extensions = { path = "crates/emls-extensions", version = "0.1.0" }
+emls-didwebvh = { path = "crates/emls-didwebvh", version = "0.1.0" }
+emls-crypto-rustcrypto = { path = "crates/emls-crypto-rustcrypto", version = "0.1.0" }
+# Not published: a dev-dependency only.
+emls-test-vectors = { path = "crates/emls-test-vectors" }
+
+thiserror = { version = "2", default-features = false }
+syn = "3"
+quote = "1"
+proc-macro2 = "1"
+zeroize = { version = "1.9", default-features = false, features = ["alloc", "zeroize_derive"] }
+subtle = { version = "2.6", default-features = false }
+# Shared by the backend, the verifier and emls-x509, so they move
+# together. Each crate adds the features it needs.
+sha2 = { version = "0.11", default-features = false }
+ed25519-dalek = { version = "3", default-features = false }
+der = { version = "0.8.3", default-features = false }
+x509-cert = { version = "0.3.1", default-features = false }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex = "0.4"
+stats_alloc = "0.1.10"
+getrandom = "0.4"
+# No `fork` or `timeout`: their process spawning (rusty-fork, wait-timeout)
+# does not build for wasm32-wasip1, where scripts/check.sh runs the tests.
+proptest = { version = "1.12", default-features = false, features = ["std", "bit-set"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+std_instead_of_core = "warn"
+std_instead_of_alloc = "warn"
+alloc_instead_of_core = "warn"
+
+[profile.test]
+opt-level = 1

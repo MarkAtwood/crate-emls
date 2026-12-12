@@ -1,0 +1,25 @@
+[package]
+name = "emls-codec"
+description = "TLS presentation language codec for MLS (RFC 9420 section 2.1), no_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-codec"
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+readme = "README.md"
+
+[dependencies]
+emls-codec-derive = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+emls-test-vectors = { workspace = true }
+
+[lints]
+workspace = true

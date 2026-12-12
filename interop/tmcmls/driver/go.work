@@ -1,0 +1,7 @@
+// Builds the driver against the pinned tmc/mls checkout.
+go 1.27
+
+use (
+	.
+	../../../testdata/tmc-mls
+)

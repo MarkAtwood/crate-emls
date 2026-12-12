@@ -1,0 +1,62 @@
+[package]
+name = "emls-crypto-rustcrypto"
+description = "RustCrypto backend for the emls MLS implementation, no_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-crypto-rustcrypto"
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+readme = "README.md"
+
+[dependencies]
+emls-crypto = { workspace = true }
+hpke = { version = "0.15", default-features = false, features = ["alloc", "x25519", "nistp", "aes", "chacha"] }
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"], optional = true }
+sha2 = { workspace = true }
+hmac = { version = "0.13", default-features = false }
+hkdf = { version = "0.13", default-features = false }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+ed25519-dalek = { workspace = true, features = ["alloc", "zeroize", "fast"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+p521 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+# Prereleases, pinned exactly, for the X448 and Ed448 suites 0x0004 and
+# 0x0006 (the `curve448` feature); to move to the stable releases when
+# they are published.
+x448 = { version = "=0.14.0-pre.12", default-features = false, features = ["static_secrets"], optional = true }
+ed448-goldilocks = { version = "=0.14.0-pre.15", default-features = false, features = ["signing"], optional = true }
+subtle = { workspace = true }
+zeroize = { workspace = true }
+rand_core = { version = "0.10", default-features = false }
+
+[features]
+default = ["pq", "curve448"]
+## The post-quantum and hybrid suites of draft-ietf-mls-pq-ciphersuites:
+## ML-KEM and its hybrids through `hpke`, and ML-DSA.
+pq = ["hpke/mlkem", "dep:ml-dsa"]
+## The X448/Ed448 suites 0x0004 and 0x0006, through prerelease crates
+## pinned exactly; turn off to keep prereleases out of your dependency
+## tree.
+curve448 = ["dep:x448", "dep:ed448-goldilocks"]
+
+[package.metadata.docs.rs]
+# The published docs show every feature's API, each marked with the
+# feature it needs.
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+getrandom = { workspace = true, features = ["sys_rng"] }
+emls-test-vectors = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

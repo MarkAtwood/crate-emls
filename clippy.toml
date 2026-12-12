@@ -1,0 +1,15 @@
+# Tenet 4: no sleeps or spinning anywhere, tests included.
+# Tenet 2: time and randomness are supplied by the caller, never read.
+disallowed-methods = [
+  { path = "std::thread::sleep", reason = "no sleeps: wait on an event instead" },
+  { path = "std::hint::spin_loop", reason = "no spinning: wait on an event instead" },
+  { path = "std::time::SystemTime::now", reason = "time is an input supplied by the caller" },
+  { path = "std::time::Instant::now", reason = "time is an input supplied by the caller" },
+]
+disallowed-types = [
+  { path = "std::sync::Mutex", reason = "the core holds no locks; state is an owned value" },
+  { path = "std::sync::RwLock", reason = "the core holds no locks; state is an owned value" },
+]
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true

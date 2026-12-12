@@ -1,0 +1,43 @@
+[package]
+name = "emls-x509"
+description = "The x509 MLS credential (RFC 9420 §5.3) for emls: binding, successors and a caller-supplied chain verifier, no_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-x509"
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+readme = "README.md"
+
+[dependencies]
+emls = { workspace = true }
+x509-cert = { workspace = true }
+der = { workspace = true, features = ["alloc", "oid"] }
+thiserror = { workspace = true }
+
+[features]
+# Public accessors returning x509-cert 0.3 types, and its re-export.
+x509-cert-03 = []
+
+[package.metadata.docs.rs]
+# The published docs show every feature's API, each marked with the
+# feature it needs.
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+emls-codec = { workspace = true }
+emls-crypto = { workspace = true }
+emls-crypto-rustcrypto = { workspace = true }
+emls-test-vectors = { workspace = true }
+x509-cert = { workspace = true, features = ["std", "builder"] }
+ed25519-dalek = { workspace = true, features = ["pkcs8"] }
+ed25519 = { version = "3.0.0", features = ["pkcs8"] }
+der = { workspace = true, features = ["alloc", "oid"] }

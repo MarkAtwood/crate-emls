@@ -1,0 +1,28 @@
+[package]
+name = "emls-targeted"
+description = "Targeted messages for emls (draft-ietf-mls-targeted-messages-02), no_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-targeted"
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+readme = "README.md"
+
+[dependencies]
+emls = { workspace = true }
+emls-codec = { workspace = true }
+emls-crypto = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+emls-crypto-rustcrypto = { workspace = true }
+emls-test-vectors = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

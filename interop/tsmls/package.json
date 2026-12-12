@@ -1,0 +1,15 @@
+{
+  "name": "emls-interop-tsmls-driver",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Line-protocol driver for ts-mls, used by the emls interoperability tests",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@hpke/hybridkem-x-wing": "0.7.1",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
+    "ts-mls": "2.0.0"
+  }
+}

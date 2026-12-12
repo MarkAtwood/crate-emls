@@ -1,0 +1,27 @@
+[package]
+name = "emls-didwebvh"
+description = "The did:webvh MLS credential (draft-atwood-mls-didwebvh-credential-01) for emls, no_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-didwebvh"
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+readme = "README.md"
+
+[dependencies]
+emls = { workspace = true }
+emls-codec = { workspace = true }
+emls-extensions = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+emls-crypto = { workspace = true }
+emls-crypto-rustcrypto = { workspace = true }
+emls-test-vectors = { workspace = true }

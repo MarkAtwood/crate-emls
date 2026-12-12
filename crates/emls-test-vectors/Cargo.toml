@@ -1,0 +1,22 @@
+[package]
+name = "emls-test-vectors"
+description = "Loaders for the MLS WG test vectors (test support for emls)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-test-vectors"
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+emls-crypto = { workspace = true }
+
+[lints]
+workspace = true

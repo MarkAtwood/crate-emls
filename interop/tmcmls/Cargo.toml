@@ -1,0 +1,19 @@
+[package]
+name = "emls-interop-tmcmls"
+description = "Interoperability tests between emls and tmc/mls (Go)"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own, so the main build never builds the Go oracle.
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+emls = { path = "../../crates/emls" }
+emls-codec = { path = "../../crates/emls-codec" }
+emls-crypto = { path = "../../crates/emls-crypto" }
+emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto" }
+emls-test-vectors = { path = "../../crates/emls-test-vectors" }

@@ -1,0 +1,47 @@
+[package]
+name = "emls-interop-mls-rs"
+description = "Interoperability tests between emls and mls-rs"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own, so the main build never compiles mls-rs.
+[workspace]
+
+[features]
+default = ["grease"]
+# mls-rs puts GREASE values in its KeyPackages, leaves and GroupInfos
+# (RFC 9420 §13.5). A compile-time switch in mls-rs, so it applies to every
+# test; `--no-default-features` runs them ungreased.
+grease = ["mls-rs/grease"]
+# mls-rs's stable backend, AWS-LC, as a second mls-rs provider
+# (`tests/awslc.rs`). aws-lc-sys compiles AWS-LC's C sources with the cc
+# crate, which takes a C compiler and a few minutes.
+awslc = ["dep:mls-rs-crypto-awslc"]
+
+# mls-rs is a dependency, not a dev-dependency, so that the features
+# above can switch its features and the AWS-LC provider; the library is
+# empty.
+[dependencies]
+mls-rs = { version = "0.58.0", features = ["external_client"] }
+mls-rs-crypto-rustcrypto = { version = "0.24.0", features = ["x509"] }
+mls-rs-crypto-awslc = { version = "0.28.0", optional = true }
+
+[dev-dependencies]
+emls = { path = "../../crates/emls" }
+emls-codec = { path = "../../crates/emls-codec" }
+emls-crypto = { path = "../../crates/emls-crypto" }
+emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto" }
+emls-test-vectors = { path = "../../crates/emls-test-vectors" }
+emls-x509 = { path = "../../crates/emls-x509" }
+# Issuing the X.509 test certificates, as crates/emls-x509's tests do.
+x509-cert = { version = "0.3.1", default-features = false, features = ["std", "builder"] }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["pkcs8"] }
+ed25519 = { version = "3.0.0", features = ["pkcs8"] }
+der = { version = "0.8.3", features = ["alloc", "oid"] }
+mls-rs-identity-x509 = "0.23.0"
+
+[[test]]
+name = "awslc"
+required-features = ["awslc"]

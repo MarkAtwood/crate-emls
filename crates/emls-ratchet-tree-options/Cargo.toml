@@ -1,0 +1,26 @@
+[package]
+name = "emls-ratchet-tree-options"
+description = "Ratchet tree delivery options and PartialGroupInfo for emls (draft-ietf-mls-ratchet-tree-options-02), no_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-ratchet-tree-options"
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+readme = "README.md"
+
+[dependencies]
+emls = { workspace = true }
+emls-codec = { workspace = true }
+emls-crypto = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+emls-crypto-rustcrypto = { workspace = true }
+emls-test-vectors = { workspace = true }

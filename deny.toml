@@ -1,0 +1,52 @@
+[graph]
+all-features = true
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "CC0-1.0",
+]
+confidence-threshold = 0.9
+# uniffi, which only bindings/uniffi uses (check.sh checks that workspace
+# with this file too), is MPL-2.0: a file-level copyleft on uniffi's own
+# sources, which the bindings link but do not modify.
+exceptions = [
+  { crate = "uniffi", allow = ["MPL-2.0"] },
+  { crate = "uniffi_bindgen", allow = ["MPL-2.0"] },
+  { crate = "uniffi_core", allow = ["MPL-2.0"] },
+  { crate = "uniffi_internal_macros", allow = ["MPL-2.0"] },
+  { crate = "uniffi_macros", allow = ["MPL-2.0"] },
+  { crate = "uniffi_meta", allow = ["MPL-2.0"] },
+  { crate = "uniffi_parse_rs", allow = ["MPL-2.0"] },
+  { crate = "uniffi_pipeline", allow = ["MPL-2.0"] },
+  { crate = "uniffi_udl", allow = ["MPL-2.0"] },
+]
+
+[bans]
+# Two versions of a crate build twice: each one kept is listed in `skip`,
+# so a new duplicate fails the gate.
+multiple-versions = "deny"
+skip = [
+  { crate = "syn@2", reason = "zeroize_derive has not moved to syn 3" },
+]
+deny = [
+  # Tenet 4: no spinlocks.
+  { crate = "spin", reason = "no spinlocks" },
+  { crate = "spinning_top", reason = "no spinlocks" },
+  # Tenet 3: no global thread pool in a library.
+  { crate = "rayon", reason = "no forced thread pool" },
+]
+
+[advisories]
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

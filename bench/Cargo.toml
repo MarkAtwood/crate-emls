@@ -1,0 +1,50 @@
+[package]
+name = "emls-bench"
+description = "Time and memory benchmarks comparing emls with OpenMLS and mls-rs"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own, so the main build and its cargo-deny check never
+# see OpenMLS or criterion.
+[workspace]
+
+[dependencies]
+emls = { path = "../crates/emls" }
+emls-codec = { path = "../crates/emls-codec" }
+emls-crypto = { path = "../crates/emls-crypto" }
+emls-crypto-rustcrypto = { path = "../crates/emls-crypto-rustcrypto" }
+emls-driver = { path = "../crates/emls-driver" }
+# The last stable OpenMLS release and its matching providers.
+openmls = "=0.9.2"
+openmls_basic_credential = "=0.6.0"
+openmls_rust_crypto = "=0.6.0"
+# mls-rs with its RustCrypto backend, like the other two sides, and,
+# separately labelled, its AWS-LC backend. rayon is off: the other sides
+# run on one thread, and run.sh pins the process to one CPU.
+mls-rs = { version = "=0.58.0", default-features = false, features = ["std", "rfc_compliant", "tree_index", "fast_serialize"] }
+mls-rs-crypto-rustcrypto = "=0.24.0"
+mls-rs-crypto-awslc = "=0.28.0"
+mls-rs-core = "=0.27.0"
+zeroize = "1"
+rand_chacha = "0.10"
+rand_core = "0.10"
+pollster = "1"
+# OpenMLS parallelises with rayon; the instruction counter runs its pool on
+# the main thread, where callgrind collects.
+rayon = "1"
+serde_json = "1"
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "time"
+harness = false
+
+[profile.release]
+debug = false
+
+[profile.bench]
+debug = false

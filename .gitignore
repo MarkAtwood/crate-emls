@@ -1,0 +1,17 @@
+
+# Rust build output
+/target/
+
+# Fetched MLS WG test vectors (scripts/fetch-test-vectors.sh)
+/testdata/
+
+# Interoperability test workspaces (interop/*), each with its own target
+/interop/*/target/
+# Node packages for interop drivers (npm ci from the committed lockfile)
+/interop/*/node_modules/
+
+# Fuzzing (scripts/fuzz.sh): build output, corpora and crash inputs
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/coverage/

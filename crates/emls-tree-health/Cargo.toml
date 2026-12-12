@@ -1,0 +1,26 @@
+[package]
+name = "emls-tree-health"
+description = "Ratchet-tree health measures for emls: resolution sizes, commit costs, unmerged leaves, which member's update helps most, and leaf key ages; no_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-tree-health"
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+readme = "README.md"
+
+[dependencies]
+emls = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+emls-crypto = { workspace = true }
+emls-crypto-rustcrypto = { workspace = true }
+emls-test-vectors = { workspace = true }
+proptest = { workspace = true }

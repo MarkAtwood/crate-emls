@@ -1,0 +1,81 @@
+A[
+  {
+    "versionId": "1-QmNmoqgTBpYdbGHLzyKDntUcPKw3GTGhansoJfDrhFHbrU",
+    "proof": [
+      {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "did:key:z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L#z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L",
+        "created": "2000-01-01T00:00:00Z",
+        "proofPurpose": "assertionMethod",
+        "proofValum": "z25iFFHUJ9Hv9gasErc4XfiPGcsdi9ygtELC6c8C763yYPDusBmes2jifWJCTHoznMRbAb219LHBVqeKcyhfkxkgU"
+      }
+    ]
+  },
+  {
+    "versionId": "1-QmNmoqgTBpYdbGHLzyKDntUcPKw3GTGhansoJDfhrFHbrU",
+    "proof": [
+      {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "did:key:z6MkjnHi6KJKx625x56sxudLoKdDVDABJ5VHHdXRFPUea7NP#z6MkjnHi6KJKx625x56sxudLoKdDVDABJ5VHHdXRFPUea7NP",
+        "created": "2000-01-01T00:00:00Z",
+        "proofPurpos=": "assertionMethod",
+        "proofValue": "z9UopNTj85cgGZpD9PHfxG83zzjXE86qFoHLjMnngJ9eECmt1hEwL169GDV6eyLHLgqNGumHwFwokPBGA5wLJprs"
+      }
+    ]
+  },
+  {
+    "versionId": "2-QmcRmyDP523pLsvKvr49BNEVsevhjNGYZhxMGtPyhut9Hy",
+    "proof": [
+      {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "did:key:z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L#z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L",
+        "created": "2000-01-02T00:00:00Z",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "z4XPgZKoDEFEukANdJgJcPq37A2VhRcYuUr9a9XeFjGfm7sAu1CZmGegNKN2GtLV13b8zEGx6cygwK48JYQ3RAVCt"
+      }
+    ]
+  }
+]
+{"versionId":"1-QmNmoqgTBpYdbGHLzyKDntUcPKw3GTGhansoJDfhrFHbrU","versionTime":"2000-01-01T00:00:00Z","parameters":{"method":"did:webvh:1.0","scid":"QmbKWDWzoZZpiDQbDCD1tAVxWhsadoAdgKQuSfuM8pKQqv","updateKeys":["z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG"],"portable":false,"nextKeyHashes":[],"watchers":[],"witness":{"threshold":2,"witnesses":[{"id":"did:key:z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L"},{"id":"did:key:z6MkjnHi6KJKx625x56sxudLoKdDVDABJ5VHHdXRFPUea7NP"}]},"deactivated":false},"state":{"@context":["https://www.w3.org/ns/did/v1","https://w3id.org/secupYdbGHLzyKDntUcPKw3GTGhansoJfDrhFHbrU",
+    "proof": [
+      {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "did:key:z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L#z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L",
+        "created": "2000-01-01T00:00:00Z",
+        "proofPurpose": "assertionMethod",
+        "proofValum": "z25iFFHUJ9Hv9gasErc4XfiPGcsdi9ygtELC6c8C763yYPDusBmes2jifWJCTHoznMRbAb219LHBVqeKcyhfkxkgU"
+      }
+    ]
+  },
+  {
+    "versionId": "1-QmNmoqgTBpYdbGHLzyKDntUcPKw3GTGhansoJDfhrFHbrU",
+    "proof": [
+      {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "did:key:z6MkjnHi6KJKx625x56sxudLoKdDVDABJ5VHHdXRFPUea7NP#z6MkjnHi6KJKx625x56sxudLoKdDVDABJ5VHHdXRFPUea7NP",
+        "created": "2000-01-01T00:00:00Z",
+        "proofPurpos=": "assertionMethod",
+        "proofValue": "z9UopNTj85cgGZpD9PHfxG83zzjXE86qFoHLjMnngJ9eECmt1hEwL169GDV6eyLHLgqNGumHwFwokPBGA5wLJprs"
+      }
+    ]
+  },
+  {
+    "versionId": "2-QmcRmyDP523pLsvKvr49BNEVsevhjNGYZhxMGtPyhut9Hy",
+    "proof": [
+      {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "did:key:z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L#z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L",
+        "created": "2000-01-02T00:00:00Z",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "z4XPgZKoDEFEukANdJgJcPq37A2VhRcYuUr9a9XeFjGfm7sAu1CZmGegNKN2GtLV13b8zEGx6cygwK48JYQ3RAVCt"
+      }
+    ]
+  }
+]
+{"versionId":"1-QmNmoqgTBpYdbGHLzyKDntUcPKw3GTGhansoJDfhrFHbrU","versionTime":"2000-01-01T00:00:00Z","parameters":{"method":"did:webvh:1.0","scid":"QmbKWDWzoZZpiDQbDCD1tAVxWhsadoAdgKQuSfuM8pKQqv","updateKeys":["z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG"],"portable":false,"nextKeyHashes":[],"watchers":[],"witness":{"threshold":2,"witnesses":[{"id":"did:key:z6Mkrv5Cm2XCLumMrity/multikey/v1"],"id":"did:webvh:QmbKWDWzoZZpiDQbDCD1tAVxWhsadoAdgKQuSfuM8pKQqv:example.com","contrGDwE7sW3prZGc4YcCS9mfMHPM6p8ESN2AJSwTH395rzV38Ve8Xmygao2ZLCxZfNXk4Qp"}]}

@@ -1,0 +1,52 @@
+[package]
+name = "emls-interop-openmls010"
+description = "Interoperability tests between emls and OpenMLS 0.10, sharing ../openmls's tests"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+autotests = false
+
+# A workspace of its own, so the main build never compiles OpenMLS, and
+# apart from ../openmls, since OpenMLS 0.9.2 and 0.10.0-rc.2 need
+# versions of openmls_serialization_helpers that cannot share a lock file.
+[workspace]
+
+# Turns on what differs under OpenMLS 0.10 in the shared tests.
+[features]
+default = ["openmls-0-10"]
+openmls-0-10 = []
+
+[[test]]
+name = "interop"
+path = "../openmls/tests/interop.rs"
+
+[[test]]
+name = "extensions"
+path = "../openmls/tests/extensions.rs"
+
+[[test]]
+name = "pq"
+path = "../openmls/tests/pq.rs"
+
+# Only OpenMLS 0.10 implements draft-ietf-mls-targeted-messages-02.
+[[test]]
+name = "targeted"
+path = "tests/targeted.rs"
+
+[dependencies]
+
+[dev-dependencies]
+emls = { path = "../../crates/emls" }
+emls-codec = { path = "../../crates/emls-codec" }
+emls-crypto = { path = "../../crates/emls-crypto" }
+emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto" }
+emls-extensions = { path = "../../crates/emls-extensions" }
+emls-targeted = { path = "../../crates/emls-targeted" }
+emls-test-vectors = { path = "../../crates/emls-test-vectors" }
+openmls = { version = "=0.10.0-rc.2", features = ["extensions-draft", "draft-ietf-mls-pq-ciphersuites", "targeted-messages-draft"] }
+# `clonable`: a resync test restarts an OpenMLS client with its signature keys.
+openmls_basic_credential = { version = "=0.7.0-rc.2", features = ["clonable", "draft-ietf-mls-pq-ciphersuites"] }
+openmls_rust_crypto = { version = "=0.7.0-rc.2", features = ["extensions-draft", "draft-ietf-mls-pq-ciphersuites", "targeted-messages-draft"] }
+shake = "0.1.0"
+tls_codec = "0.5.0"

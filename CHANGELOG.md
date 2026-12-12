@@ -1,0 +1,317 @@
+# Changelog
+
+All notable changes to emls are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crates
+will follow [Semantic Versioning](https://semver.org/) from their first
+release.
+
+## [Unreleased]
+
+The first release, 0.1, is in preparation. It has not been audited. What
+follows is what it contains.
+
+### The protocol
+
+- RFC 9420 in full for a group member (`Group`): creating groups,
+  KeyPackages, joining by Welcome, application messages, every proposal
+  type, commits with and without an UpdatePath, PSKs (external,
+  resumption, ReInit, branch, and in external commits), external commits
+  and resyncs, external proposals, publishing GroupInfo, the exporter,
+  GREASE, and out-of-order and late messages within limits you set.
+- A server role (`HubGroup`) for a delivery service or MIMI hub that
+  relays a group without being in it. It validates and applies
+  PublicMessage handshakes with the same rules a member uses, tracks the
+  tree and proposals, checks a GroupInfo sent with a commit, and sends
+  external proposals.
+- Signature-key rotation, in an Update or in a member's own commit
+  (RFC 9420 §7.3). `SignRequest::public_key` names the key each signature
+  needs, and `step::Keyring` answers each request from a set of signers.
+- A group branched from another is checked against the members the other
+  group had in the epoch its branch PSK comes from (RFC 9420 §11.3),
+  which each kept past epoch now records.
+- A reinit or branch PSK is refused in an external commit, even into a
+  new group's epoch 0, where nobody would check the link to the old
+  group (RFC 9420 §11.2, §11.3).
+- A receiver checks a commit path's leaf key, as well as its parent
+  keys, against the keys already in the tree (RFC 9420 §12.4.2).
+- Errors name the rule that failed. `Error::Check` carries the specific
+  RFC 9420 check, and out-of-order messages get their own variants
+  (`FutureEpoch`, `PastEpoch`, `DuplicateCommit`, `ConflictingCommit`).
+
+### How it fits into an application
+
+- The core does no I/O. It never touches the network, a disk, the clock or
+  a global, holds no locks, starts no threads and does no logging. It is
+  `no_std` with `alloc`, and builds for microcontrollers and WebAssembly.
+  Time, randomness and cryptography are arguments.
+- Types that will grow are `#[non_exhaustive]`, so adding a case or a
+  field is not a breaking change: the error and result enums and the
+  struct variants of `Received` and `Verdict` (match them with `..`), the
+  open-ended message enums (`Proposal`, `Credential`, `MlsMessageBody`),
+  `PartKey`, `DriverError`, and the operations' output structs
+  (`Joined`, `Created`, `Sent`, `CommitOutput`, `ExternalJoined`,
+  `CachedProposal`). Configuration structs with a `Default`, such as
+  `Policy` and `CommitOptions`, are built with `..Default::default()`.
+- emls-x509's API no longer exposes x509-cert types by default:
+  `der()`, the new `end_entity_der()`, `uris()`, `identifiers()` and
+  `check_binding()` are the stable surface, and `certificates()`,
+  `end_entity()`, `subject_alt_names()` and the `x509_cert` re-export
+  need the `x509-cert-03` feature. Decoding, `check_binding()` and the
+  accessors fail with one `X509Error`, which holds no `der` type and
+  converts into the `Refusal` a registry handler returns.
+- `#[derive(Encode, Decode)]` (the new `emls-codec-derive`, re-exported
+  by `emls-codec`) replaces `codec_struct!`, and also takes tuple, unit
+  and generic structs. `code_point!` values may be any constant
+  expression.
+- Add-on handlers, `CommitPolicy` and app-supplied verifiers (the
+  did:webvh `LogVerifier`, emls-x509's `ChainVerifier`, multi-credential
+  validators, app-data components) refuse with an `emls::error::Refusal`
+  instead of a `&'static str`: a fixed reason, or an error of the
+  caller's own type, which comes back in `Check::AddOnRule`,
+  `Check::CommitPolicy` or `TreeError::Rejected` for the application to
+  downcast. `Check` is no longer `Copy`.
+- Component IDs are `ComponentId`, a code point like the others, and
+  KeyPackage and proposal references are `KeyPackageRef` and
+  `ProposalRef`, so that one cannot be passed for another. The add-ons'
+  `ComponentId` is the core's, and their component constants keep their
+  names.
+- `CryptoError::SignerUnavailable` lets a synchronous signer say that a
+  failure is transient. An `AsyncSigner` has its own `Error` type, which
+  the driver returns unchanged in `DriverError::Sign`, so a remote or
+  hardware signer can say why it failed; `DriverError` and
+  `DriverResult` take it as a second type parameter, by default
+  `Infallible` for operations that sign nothing; `DriverError::widen`
+  turns one of those into a signing operation's error type.
+- No more bare `bool` arguments: `Group::frame_group_info` and
+  `frame_group_info_with` take a `RatchetTreeExtension` (`Included` or
+  `Omitted`), as do `PartialGroupInfo::from_group_info` and
+  `reconstruct` for the previous epoch (and `RatchetTreePresence::new`
+  is private); `MultiCredential::to_credential` takes, and
+  `from_credential` returns, a `MultiKind` (`Multi` or `WeakMulti`).
+- `emls_targeted::seal`, `open` and `open_revision` take `LeafIndex` for
+  the sender and recipient, and `Opened::sender_leaf_index` is one.
+  Likewise `emls_extensions::content::MessageRange::sender`, and the
+  senders `AppAck::from_received` and `AppAck::covers` take.
+- Each crate re-exports the crates whose types are in its API: `emls`
+  re-exports `emls_codec` and `emls_crypto`, and every add-on `emls`
+  (and `emls_extensions` or `emls_didwebvh` where it uses them), so one
+  dependency gives matching versions.
+- `emls_crypto_rustcrypto::CryptoRngSource` adapts a `rand_core`
+  cryptographic generator (`TryCryptoRng`), such as `getrandom::SysRng`,
+  into a `RandomSource`; the crate re-exports `rand_core`. The examples
+  use it, and `openmls_migration` runs again: its leaf lifetimes had
+  ended in 1971.
+- Error messages are words: `Check` and `DecodeErrorKind` implement
+  `Display` (and `Error`), and `Error::Check` and `DecodeError` print
+  that instead of the `Debug` form.
+- `MediaTypeList` keeps its list private: `MediaTypeList::new` refuses
+  an empty one, which every receiver refuses, and `media_types` reads it.
+- `SuiteOps::sign` and `SuiteOps::signature_key_pair` are optional: their
+  defaults return `CryptoError::Unsupported`, so a backend whose signing
+  keys stay in an HSM implements neither.
+- The protocol machinery is not API. `engine`, `schedule` and `treekem`
+  are hidden modules, kept public only for the RFC 9420 test vectors,
+  and `vec_map` is private; `Committer` and `CommittedProposal` are
+  re-exported from `registry` and `group`. `GroupState::proposals`
+  returns an iterator, and `GroupState::proposal` looks one up by
+  reference.
+- Signing is a step. An operation that needs a signature hands back a
+  `SignRequest` and resumes when you return the signature, so the key can
+  be in an HSM or behind an async call. Every signature your signer
+  returns is checked before it takes effect (`Error::Signer`).
+- Storage is yours. Each operation returns the `Changes` it made to a set
+  of small stored records; reading or sending a message changes one
+  39-byte record. The `prepare_*` forms return a `Transaction` you persist
+  and then apply, so nothing is stored before it has been checked.
+- Commits follow RFC 9420 §14: made without changing the group, staged
+  before sending, merged once the delivery service accepts them. A member
+  recognises its own commit when it comes back, also after a restart.
+- `emls-driver`, optional, keeps groups in an async `Store` you supply,
+  with one atomic write per operation and an async signer. Each write
+  gets the operation's output as an `Event` (the received message, the
+  message to send, the commit's Welcome, the exported secret), so a store
+  that keeps it in the same transaction delivers it exactly once.
+- The driver joins by external commit too, storing the group only once
+  the commit is accepted, and refuses a group ID it already holds unless
+  the join is a resync of the member's own leaf (RFC 9420 §12.4.3.1).
+
+### Safer defaults
+
+- A write from a stale copy of a group is refused. Each `Changes` names
+  the version it was made over (`base_version`) and writes the next one
+  (`PartKey::Version`); a store written by more than one task refuses a
+  write over another version, so two overlapping operations on one group
+  no longer make it reuse a key and nonce. `MemoryStore` checks it and
+  reports `StaleWrite`.
+- `Group` is not `Clone`: a copy that sent would reuse the original's
+  ratchet keys and nonces. `Joined`, `Created` and `ExternalJoined`,
+  which hold one, are not `Clone` either; `HubGroup` still is.
+- A member's identity can't change unless you allow it. A leaf that
+  replaces a member's leaf, whether by Update, by a commit's own path, or
+  by a resync, is refused if its basic identity or credential type
+  changes (`Check::IdentityChanged`); `Registry::allow_identity_changes`
+  opts out. Without this, anyone with a GroupInfo and an acceptable
+  credential could evict a member by resyncing into their leaf.
+- Proposals are checked when they are framed and when they arrive, not
+  only when committed, and an invalid one changes nothing.
+- A leaf's total lifetime is bounded (RFC 9420 §7.2):
+  `Policy::max_leaf_lifetime`, 366 days by default, which admits the
+  default KeyPackages of OpenMLS and mls-rs and refuses unbounded ones.
+- Past epochs can expire by age as well as by count
+  (`Policy::past_epoch_max_age`, off by default), measured by the time you
+  pass in.
+- When cached proposals conflict, a default commit follows the RFC's
+  preferences: a SelfRemove over a Remove of the same leaf, a Remove over
+  an Update, the newest Update of a leaf, anything over a ReInit.
+- GREASE values appear only where RFC 9420 §13.5 allows them; emls won't
+  send them inside `required_capabilities` or as a credential type.
+- Ed25519 verification is strict, and Ed448 verification refuses
+  small-order and non-canonical keys and signature points.
+- A staged commit, or a message a hub validated, is refused by any other
+  group, even one at the same epoch (`Check::GroupId`).
+- A commit made as a PrivateMessage is refused at staging or merging if
+  the group used one of its keys since `commit()`, by sending or
+  receiving in between (`Check::KeysUsed`). Staging it anyway would roll
+  the sender's ratchets back and reuse keys and nonces.
+- A hub refuses proposals and commits after a ReInit, as members do.
+- A multi-credential can be replaced, by Update, commit or resync, only
+  by one binding a successor to each of its bindings; by default a bound
+  credential succeeds only itself (`BindingValidator::successor`).
+
+### Things applications asked for
+
+- Registries no longer leak. Handlers, commit policies, components and
+  the verifiers of the x509, did:webvh and multi-credential add-ons, and
+  the provider the multi-credential rules check bindings with, are held
+  as `Arc`s, so a registry built per tenant, per configuration or
+  per test frees them when dropped, and a verifier can hold state of
+  its own. `CommitPolicies` holds a `Vec`.
+- `emls_extensions::register` takes every component in one call and
+  panics if called again for the same registry, instead of silently
+  replacing the components an earlier call (such as
+  `emls_didwebvh::register`'s) registered.
+- Message generations: sent and received messages report their ratchet
+  generation, so a gap in one sender's numbers shows that messages were
+  lost or withheld (RFC 9420 §16.9).
+- A commit can make one Welcome per added member
+  (`CommitOptions::welcome_per_joiner`), so that no joiner sees who else
+  is added or receives the others' secrets.
+- `Group::next_application_generation` tells a sender, before it frames
+  a message, the generation the message will use, so that it can put the
+  generation into the authenticated data as a defence against forgery by
+  other members.
+- A commit reports the cached proposals it left out, with their senders
+  (`Received::Commit::uncommitted`).
+- A commit also reports who made it, whether it was an external commit,
+  its authenticated data and every proposal it applied with its sender,
+  and a removed member learns who removed it (`Received::Commit`,
+  `Received::Removed`, the hub's `Verdict::Commit`).
+- Each proposal a commit included by reference carries its reference
+  (`CommittedProposal::reference`), in the commit's report and in what a
+  `CommitPolicy` sees, so a policy can match a vote to the proposal it
+  names.
+- A PrivateMessage can be padded by a scheme that hides its exact length,
+  mls-rs's step function or Padmé (`Padding`), as well as by a byte count.
+- A group can cap its number of members (`Policy::max_members`), so that
+  a direct conversation never quietly becomes a group.
+- An application can refuse proposals and commits by who sent them, with
+  a `CommitPolicy` set on the `Registry` that sees every proposal's sender
+  and the committer, and can refuse a commit but never change it.
+- Several commit policies can be set together (`CommitPolicies`): all
+  must accept, and the first to refuse gives the reason.
+- A handler checking an epoch a commit produced also sees that commit
+  (`EpochCheck::commit`), so it can check who changed group state
+  against the old state and the result against the new in one place.
+- Commit policies and epoch checks are given the group's cipher suite
+  operations (`ops`), so a policy that checks a vote's hash or signature
+  needs no crypto provider of its own.
+- An `emls-extensions` component can check each settled epoch with its
+  own state (`Component::validate_epoch`), for invariants its updates
+  alone cannot see, such as every member having a role.
+- Credential checks get the time and the reason: `validate_leaf`,
+  `validate_successor`, `emls-x509`'s `ChainVerifier` and the
+  multi-credential `BindingValidator` receive a `LeafCheck` with your
+  `Env::now` and the leaf's `LeafOrigin`, so a verifier can check
+  certificate expiry without a clock and treat, say, a member being added
+  differently from one already in a tree.
+- Epoch checks get your time as well (`EpochCheck::now`), so a did:webvh
+  `LogVerifier` receives it wherever a log is verified
+  (`LogVerifier::verify_at`).
+- A component's safe-export secret can be taken from a past epoch the
+  group still keeps (`Group::safe_export_in`), once, as from the current
+  one.
+- A member that rejoins by external commit can keep its old past epochs
+  (`Group::adopt_past_epochs`), so late messages from before the rejoin
+  still open.
+- Several clients can act in a group as one, as the emulators of a
+  virtual client do (draft-ietf-mls-virtual-clients): KeyPackages,
+  Updates, commits and external commits can take their keys and path
+  secrets from seeds you derive instead of the RNG (`emls::seed`), a
+  client holding the same seeds follows the others' commits and external
+  commits as their committer (`Group::follow_own_commit`,
+  `Group::follow_external_commit`), and a PrivateMessage's reuse guard
+  can be computed from its nonce (`ReuseGuard`) and read back by the
+  receiver.
+- A member can keep transferable evidence of what another member sent:
+  `Received::Application` carries the sender's signature,
+  `Group::application_evidence` packages it with the signed content, and
+  anyone with the sender's key and the epoch's group context can check
+  it with `protect::verify_application_evidence`, outside the group.
+- `CommitOutput::has_receivers` says when a commit has nobody to go to.
+- `PreSharedKeyId::with_fresh_nonce`, extensions on the GroupInfos emls
+  builds (`CommitOptions::group_info_extensions`,
+  `Group::frame_group_info_with`), and the epoch a staged commit would
+  make (`StagedCommit::context`, `StagedCommit::tree`).
+
+### Crates
+
+- `emls`, the protocol; `emls-codec`, the TLS presentation codec;
+  `emls-crypto`, the traits a crypto backend implements.
+- `emls-crypto-rustcrypto`: all seven RFC 9420 cipher suites and the
+  post-quantum suites of draft-ietf-mls-pq-ciphersuites-08. Suites
+  0x0004 and 0x0006 use RustCrypto's prerelease `x448` and
+  `ed448-goldilocks`, pinned exactly, until stable releases ship; they
+  are behind the default `curve448` feature, so turning it off keeps
+  those prereleases out of your dependency tree. DHKEM(X448), which `hpke` lacks, is built per RFC 9180 and checked
+  against its test vectors.
+- Add-ons: `emls-extensions` (draft-ietf-mls-extensions-11),
+  `emls-semiprivate`, `emls-targeted`, `emls-ratchet-tree-options`,
+  `emls-x509`, `emls-didwebvh` and `emls-tree-health`.
+- `emls_semiprivate::component`, passed to `emls_extensions::register`,
+  lets members replace a group's external receivers by an AppDataUpdate,
+  to add a hub or revoke one whose key leaked, and refuses a group or
+  commit whose receivers list does not decode.
+- Kotlin bindings for the member role, through UniFFI, in
+  `bindings/uniffi`. A store refuses a `ChangeSet` marked `create` when the group
+  is already stored (`AlreadyExists`), so a Welcome reusing the ID of a
+  group the member is in cannot replace it.
+
+### Size
+
+- Small collections are sorted vectors (`VecMap`) instead of B-trees, and
+  rarely used parts are boxed. A two-member group holds about 2.5 kB of
+  memory and a 1,000-member group about 450 kB.
+- A tree keeps the hashes of its upper nodes between epochs, so a commit
+  rehashes only the path it changes rather than the whole tree.
+
+### Testing
+
+- The MLS working group's test vectors, in all seven suites.
+- Interop tests against OpenMLS, mls-rs, MLSpp, ts-mls, Bouncy Castle,
+  tmc/mls and mls-kmp, plus the working group's gRPC interop harness.
+- The gRPC interop harness runs against mls-rs in all seven RFC 9420
+  suites.
+- Targeted messages are checked against the test vectors of
+  draft-ietf-mls-targeted-messages-02 and against OpenMLS 0.10, in both
+  directions.
+- Fuzzing of decoding, message processing, Welcome joins, the hub, stored
+  records, and random multi-member group histories checked for agreement
+  after every step.
+- The core's tests also run under WebAssembly (WASI) in the quality gate.
+- Every RFC 9420 and extensions-draft requirement the core enforces was
+  checked by mutation: with its check removed or weakened, on each path
+  that runs it, a test must fail (`docs/conformance.md`).
+- Benchmarks against OpenMLS and mls-rs, in time, CPU instructions,
+  memory and storage.
+
+[Unreleased]: https://github.com/MarkAtwood/crate-emls/commits/main

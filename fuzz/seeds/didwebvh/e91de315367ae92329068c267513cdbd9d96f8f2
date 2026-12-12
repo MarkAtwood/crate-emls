@@ -1,0 +1,13 @@
+[
+  {
+    "ve":"authentication","id":"did:webvh:QmU9s4GUNrt8SM9CCCTejsbZj583dXQWUduG1QnWaHbrzS:example.com#P5RDjVJG","controller":"did:webvh:QmU9s4GUNrt8SM9CCCTejsbZj583dXQWUduG1QnWaHbrzS:example.com"}],"ersionId": "1-QmYY8MFqu6fsEBgnew5AjZfKJ3XFKe3EvJT6iNUikp9nk7",
+    "proof": [
+      {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "did:key:z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L#z6Mkrv5Cm2XCLumMPTqooLTCw6YDf421d7VdTziwrZ8vNf4L",
+        "created": "2000-01-01T00:00:00Z",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "zKVrCD67dpLSx8ovppriMuyrNLyXCLtWmCEf8xVyjBHiKTw99Y2GmeHa1RfwpcUHorf7Vpkt5yn1Yh8aNiDet8CE"
+      }16Xrm9bQe2mBH1P5RDjVJG#z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG","created":"2000-01-01T00:00:00Z","proofValue":"z2gbCNg9WYQHGgRA4zqk7nCUz68FRkASqt9ojSXdDJyYYHYQqCAEXujM2h6ugBSfkaGBKhq7H4LJJYHwaJ5jvtkTN","proofPurpose":"assertionMethod"}]}
+{"versionId":"2-Qmb,"proof":[{"type":"DataIntegrityProof","cryptosuite":"eddsa-jcs-2022","verificationMethod":"did:key:z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG#z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG","created":"2000-01-02T00:00:00Z","proofPurpose":"assertionMethod","proofValue":"z3QeihPYW4wuqCXnyfatNHbZnm6VdmC4qvALDqMeEZB1aXgqNk1dPaUTGwJrDnfHdGthCyqR4yf168aA1epeozQf8"}]}

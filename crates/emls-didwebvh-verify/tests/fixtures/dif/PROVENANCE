@@ -1,0 +1,38 @@
+Source: the DIF did:webvh test suite,
+https://github.com/decentralized-identity/didwebvh-test-suite, commit
+703f97f (the `vectors/` directory), Apache-2.0. These files only were
+copied; the bytes are unchanged.
+
+Positive scenarios were written by six independent did:webvh
+implementations (the directory names them); the negative-* scenarios by
+didwebvh-ts. None was written by emls.
+
+SHA-256 of each file:
+a32a54b124146600eb87ce240c14c0a85fc0997c863e7fc2cf404cd678c5a854  ./basic-create/dart/did.jsonl
+ac0004384a36d65be76a80bc204d681f6579effcf2c890e39681b49652d9f99b  ./basic-update/ts/did.jsonl
+3214cfe84c741e021f96c9fd57310b78038027024f4351e041f4cc0fc3873d10  ./deactivate/rust/did.jsonl
+ce4d5c365295a7c6668a00a79396c66b7399ae54c458a3cfed6f7dcd668f2f89  ./key-rotation/python/did.jsonl
+1a665450b83df1dec8c08c6b1dcba8842237ae87f9e0184058b2df811bf4726f  ./multiple-update-keys/java-eecc/did.jsonl
+91371cde5c33f8fe2bdbfc79161c2556a4f8775839e9e6cfc0f17a8342c93a3f  ./multi-update/rust/did.jsonl
+48e47f24d3eb12f8a08283c08c6120b8f4ab73c467a37f843811fe17e307a99e  ./negative-cross-did-witness-replay/ts/did.jsonl
+db80cd7d2319b05f9c6b4741b59902bb503435fbcbe65599da7f16df5bd655e6  ./negative-cross-did-witness-replay/ts/did-witness.json
+9814940b29a88f42ebdaf5aba64d16fe2dbd0d4522e052d7116d0ef7b16ed1ce  ./negative-did-key-body-fragment-mismatch/ts/did.jsonl
+b9b7603a1996bc77e2927c876a1f30314124c9e6544480b56ab67edd6eeec809  ./negative-duplicate-witness-ids/ts/did.jsonl
+e1148f73bfcdd9318cfe52b8354880adabddcfcafcbaa9cd74c3836d05818971  ./negative-portable-scid-swap/ts/did.jsonl
+f5962caed33f7324bc990927955733cd1c65ae4500e148e8ff9aa25cdfdeec1b  ./negative-pre-rotation-omit-updatekeys/ts/did.jsonl
+e5d012a80280122813713eeffcf6cb8b2c474ad5eb3da191c87e15766e649c52  ./negative-scid-mismatch-genesis/ts/did.jsonl
+b17e99960058ff680b40897b68f63d1c16105058d83f401aaedce7c6f77dd382  ./negative-unknown-method-version/ts/did.jsonl
+9017e627275a444732b3511128bcd1b0c3208e99a345ed555ed8e9dfea933b97  ./negative-versiontime-future/ts/did.jsonl
+de1dd03893ef2389320b148fbb75b4f077d8520cd9eb2d6c71d90d2e8024c33a  ./negative-versiontime-non-monotonic/ts/did.jsonl
+1880a230b53c3a86b4bdc5abb0e75fa39e9c91b7dff9067e0791ce2569b19277  ./negative-witness-update-threshold-not-met/ts/did.jsonl
+1ffb218384ad4a9d9717a6ab80e96b70711f59069fc986b1ab0516e4360b941f  ./negative-witness-update-threshold-not-met/ts/did-witness.json
+97d8e4fab10d3f92e26026cdf0f33a14726b96e55a3e472d6ed0b5edd0c5574c  ./negative-wrong-cryptosuite/ts/did.jsonl
+989e50e5e2fd33346842a11c95c6568964af95cdbac1107fd5304af19d82e017  ./negative-zero-witness-threshold/ts/did.jsonl
+bf0c4ffce2f24591d761a7c69cb7f77496aba008c3e117af9225c00f561a97ad  ./portable-move/java-eecc/did.jsonl
+10e99ad98eeeeae725cd23b0576a3403f559b973edb430b044ad1afb72a4ae89  ./portable-move/rust/did.jsonl
+7bea7c0761ac5de8f2cfa61c0a4500161401de5962c256fb67d3a2eba4c4d5a7  ./pre-rotation-consume/ts/did.jsonl
+8ab9d665689358f107dce9fb4fb37ebec09dc8697d81f4e44e90fe9a76337632  ./services/java-eecc/did.jsonl
+a43f40ceec8e624173015920b3322e0cbebb81815619d4fa1881bcbc1b5c9141  ./witness-threshold/python/did.jsonl
+40aaf68b253ee7b122a92c8634c7fd703faa000a9f0ac343d3caa195c4ee757b  ./witness-threshold/python/did-witness.json
+7b9bceded832e6aad8a5cd003aa29be8c2b1132e0e3d7fc05ddb168dbc6cb737  ./witness-update/ts/did.jsonl
+d5f0b5751cd33365eeaa59634a2c128863974844b541d541e21975a847e0b514  ./witness-update/ts/did-witness.json

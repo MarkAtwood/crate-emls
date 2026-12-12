@@ -1,0 +1,71 @@
+[package]
+name = "emls-uniffi"
+description = "UniFFI bindings for the emls MLS client role (Kotlin first)"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own, so the main build and its no_std and cargo-deny
+# checks never see UniFFI and its std dependencies.
+[workspace]
+
+[lib]
+# cdylib for the Kotlin (JNA) loader; lib for the Rust tests and the
+# bindgen binary.
+crate-type = ["cdylib", "lib"]
+name = "emls_uniffi"
+
+[[bin]]
+# Generates the foreign-language sources from the built library:
+# `cargo run --features cli --bin uniffi-bindgen -- generate ...`.
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+default = ["pq"]
+## The post-quantum and hybrid suites of the RustCrypto backend.
+pq = ["emls-crypto-rustcrypto/pq"]
+## The uniffi-bindgen command line, for generating bindings.
+cli = ["uniffi/cli"]
+
+[dependencies]
+emls = { path = "../../crates/emls" }
+emls-codec = { path = "../../crates/emls-codec" }
+emls-crypto = { path = "../../crates/emls-crypto" }
+emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto", default-features = false, features = ["curve448"] }
+emls-extensions = { path = "../../crates/emls-extensions" }
+getrandom = "0.4.4"
+thiserror = "2"
+uniffi = "=0.33.0"
+
+[lints.rust]
+# Not `unsafe_code = "forbid"` as in the main workspace: the UniFFI
+# scaffolding macros expand to `extern "C"` functions with unsafe blocks.
+# This crate's own code has none.
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+# The release profile measured in README.md: small, and aborting on panic
+# (a panic across the FFI boundary is a bug; UniFFI cannot unwind into
+# Kotlin anyway once it aborts).
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+
+[profile.test]
+opt-level = 1

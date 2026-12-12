@@ -1,0 +1,79 @@
+[package]
+name = "emls-fuzz"
+description = "Fuzz targets for emls decoders, message processing and group evolution"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+emls = { path = "../crates/emls" }
+emls-codec = { path = "../crates/emls-codec" }
+emls-crypto = { path = "../crates/emls-crypto" }
+emls-crypto-rustcrypto = { path = "../crates/emls-crypto-rustcrypto" }
+emls-extensions = { path = "../crates/emls-extensions" }
+emls-semiprivate = { path = "../crates/emls-semiprivate" }
+emls-targeted = { path = "../crates/emls-targeted" }
+emls-ratchet-tree-options = { path = "../crates/emls-ratchet-tree-options" }
+emls-didwebvh = { path = "../crates/emls-didwebvh" }
+emls-didwebvh-verify = { path = "../crates/emls-didwebvh-verify" }
+emls-x509 = { path = "../crates/emls-x509" }
+emls-test-vectors = { path = "../crates/emls-test-vectors" }
+
+# A workspace of its own: fuzzing needs nightly and libFuzzer.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "decode"
+path = "fuzz_targets/decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parts"
+path = "fuzz_targets/parts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "process"
+path = "fuzz_targets/process.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hub"
+path = "fuzz_targets/hub.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "welcome"
+path = "fuzz_targets/welcome.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "group"
+path = "fuzz_targets/group.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "didwebvh"
+path = "fuzz_targets/didwebvh.rs"
+test = false
+doc = false
+bench = false

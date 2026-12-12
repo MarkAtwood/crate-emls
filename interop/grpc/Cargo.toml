@@ -1,0 +1,41 @@
+[package]
+name = "emls-interop-grpc"
+description = "emls as a client of the MLS WG interop test framework (mls-implementations/interop)"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own, so the main build never compiles the gRPC stack.
+[workspace]
+
+[[bin]]
+name = "emls-interop-client"
+path = "src/main.rs"
+
+[dependencies]
+emls = { path = "../../crates/emls" }
+emls-codec = { path = "../../crates/emls-codec" }
+emls-crypto = { path = "../../crates/emls-crypto" }
+emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto" }
+getrandom = "0.3"
+prost = "0.14"
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+
+[build-dependencies]
+protox = "0.9"
+tonic-prost-build = "0.14"
+
+# The interop scripts run hundreds of thousands of MLS operations. Without
+# optimization (also of emls's generic code, which is compiled in this
+# crate) the test would take many times longer.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3

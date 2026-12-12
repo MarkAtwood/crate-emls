@@ -1,0 +1,28 @@
+[package]
+name = "emls-didwebvh-verify"
+description = "A did:webvh v1.0 log verifier for emls-didwebvh's LogVerifier: JSON Lines, I-JSON, JCS, eddsa-jcs-2022, pre-rotation and witnesses"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/emls-didwebvh-verify"
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[dependencies]
+emls-didwebvh = { workspace = true }
+sha2 = { workspace = true }
+ed25519-dalek = { workspace = true, features = ["fast"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+emls-crypto = { workspace = true }
+emls-test-vectors = { workspace = true }
+serde_json = { workspace = true }
+stats_alloc = { workspace = true }
+bs58 = "0.5"

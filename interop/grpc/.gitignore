@@ -1,0 +1,6 @@
+# Build output, Go caches and the test runner built by build-runner.sh
+/target/
+# Peer implementations cloned and built by run.sh
+/peers/
+# Results written by run.sh
+/results/

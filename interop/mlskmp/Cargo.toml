@@ -1,0 +1,20 @@
+[package]
+name = "emls-interop-mlskmp"
+description = "Interoperability tests between emls and mls-kmp (Kotlin, on the JVM)"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own, so the main build never runs the Kotlin oracle.
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+emls = { path = "../../crates/emls" }
+emls-codec = { path = "../../crates/emls-codec" }
+emls-crypto = { path = "../../crates/emls-crypto" }
+emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto" }
+emls-extensions = { path = "../../crates/emls-extensions" }
+emls-test-vectors = { path = "../../crates/emls-test-vectors" }
