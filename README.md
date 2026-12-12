@@ -143,7 +143,7 @@ If you're moving from OpenMLS, read
 | [draft-ietf-mls-ratchet-tree-options](https://datatracker.ietf.org/doc/draft-ietf-mls-ratchet-tree-options/) | -02 | `emls-ratchet-tree-options` | |
 | [draft-mahy-mls-semiprivatemessage](https://datatracker.ietf.org/doc/draft-mahy-mls-semiprivatemessage/) | -08 | `emls-semiprivate` | Where the draft is open, the crate docs say how it was read |
 | [draft-atwood-mls-didwebvh-credential](https://datatracker.ietf.org/doc/draft-atwood-mls-didwebvh-credential/) | -01 | `emls-didwebvh` | |
-| draft-atwood-mls-zero-trust-services, with draft-atwood-mls-zt-randomness, -secure-sum, -ballot and -deal | -00 | `emls-zero-trust` | Signatures and commitments also bind the epoch a run opened in |
+| draft-atwood-mls-zero-trust-services, with draft-atwood-mls-zt-randomness, -secure-sum, -ballot and -deal | -00 | `emls-zero-trust` | |
 | draft-ietf-mls-virtual-clients | -02 | not yet | Waiting for the draft to settle; notes in [`docs/design/virtual-clients.md`](docs/design/virtual-clients.md) |
 
 The working group's test vectors run as part of `cargo test`.

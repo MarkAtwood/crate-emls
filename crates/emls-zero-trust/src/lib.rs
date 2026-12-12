@@ -46,8 +46,8 @@
 //! unless both give the same state.
 //!
 //! A run binds the epoch it opened in into every signature and
-//! commitment, which the draft does not yet do, so that none carries over
-//! to a later run that reuses its ID.
+//! commitment, so that none carries over to a later run that reuses its
+//! ID.
 //!
 //! The clock is the caller's [`Env::now`](emls::Env::now): an abort
 //! without a time proof is accepted only once `now` is past the run's

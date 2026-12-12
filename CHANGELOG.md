@@ -294,10 +294,10 @@ follows is what it contains.
   profiles over ristretto255: secure sum, which totals members' private
   numbers; boardroom ballot and anonymous veto, self-tallying votes; and
   shuffle and deal, mental poker. Uniform integers and shuffles derived
-  from a commit-reveal run (draft-atwood-mls-zt-randomness). Ahead of
-  the draft, every signature and commitment in a run also binds the epoch
-  the run opened in, so none can be replayed into a later run that reuses
-  its ID. JSON test vectors are in its `tests/vectors`.
+  from a commit-reveal run (draft-atwood-mls-zt-randomness). Every
+  signature and commitment in a run binds the epoch the run opened in, so
+  none can be replayed into a later run that reuses its ID. JSON test
+  vectors are in its `tests/vectors`.
 - Kotlin bindings for the member role, through UniFFI, in
   `bindings/uniffi`. A store refuses a `ChangeSet` marked `create` when the group
   is already stored (`AlreadyExists`), so a Welcome reusing the ID of a
