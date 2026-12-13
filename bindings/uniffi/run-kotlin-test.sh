@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the emls UniFFI library, generates its Kotlin bindings, and runs
-# tests/kotlin/EmlsTest.kt on the JVM through JNA. No Android SDK or Gradle
+# the tests in tests/kotlin on the JVM through JNA. No Android SDK or Gradle
 # is needed: the Kotlin compiler and JNA are downloaded, checked against
 # pinned SHA-256 sums, and kept in $EMLS_UNIFFI_TOOLS for the next run.
 #
@@ -8,17 +8,24 @@
 #
 # Environment:
 #   EMLS_UNIFFI_TOOLS  where the Kotlin compiler and JNA are kept
-#                      (default: target/uniffi-tools, removed by cargo clean)
+#                      (default: uniffi-tools in the build directory, which
+#                      cargo clean removes)
+#
+# cargo's build directory is wherever cargo puts it (CARGO_TARGET_DIR,
+# CARGO_BUILD_TARGET_DIR or build.target-dir in a config file): the script
+# asks cargo rather than guess.
 set -eu
 cd "$(dirname "$0")"
-here=$(pwd)
+target=$(cargo metadata --format-version 1 --no-deps |
+    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+[ -n "$target" ] || { echo "cargo metadata gave no target directory" >&2; exit 1; }
 
 kotlin_version=2.5.0
 kotlin_sha256=eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
 jna_version=5.19.1
 jna_sha256=4fb141dd8ef6b0585ffceea4bc49602fbc6312fa977e2c488794ea3e6aafecae
 
-tools=${EMLS_UNIFFI_TOOLS:-$here/target/uniffi-tools}
+tools=${EMLS_UNIFFI_TOOLS:-$target/uniffi-tools}
 mkdir -p "$tools"
 
 # Downloads $1 to $2 unless $2 exists, and checks its SHA-256 sum is $3.
@@ -48,7 +55,7 @@ fetch "https://repo1.maven.org/maven2/net/java/dev/jna/jna/$jna_version/jna-$jna
 # The library, as it ships: the release profile (LTO, opt-level s,
 # stripped, panic=abort).
 cargo build --release --lib
-lib=$here/target/release/libemls_uniffi.so
+lib=$target/release/libemls_uniffi.so
 echo "cdylib: $(wc -c < "$lib") bytes ($lib)"
 
 # The Kotlin sources, generated from the metadata embedded in the library.
@@ -56,16 +63,16 @@ echo "cdylib: $(wc -c < "$lib") bytes ($lib)"
 # unstripped debug build of the same code; the generated code checks, when
 # it loads the release library, that the API checksums agree.
 cargo build --lib
-out=$here/target/kotlin
+out=$target/kotlin
 rm -rf "$out" && mkdir -p "$out"
 cargo run --quiet --features cli --bin uniffi-bindgen -- \
-    generate "$here/target/debug/libemls_uniffi.so" --language kotlin \
+    generate "$target/debug/libemls_uniffi.so" --language kotlin \
     --out-dir "$out/src" --no-format
 
 "$kotlin_home/bin/kotlinc" -nowarn -classpath "$jna_jar" -include-runtime \
     -d "$out/emls-test.jar" \
-    "$out/src/uniffi/emls_uniffi/emls_uniffi.kt" tests/kotlin/EmlsTest.kt
+    "$out/src/uniffi/emls_uniffi/emls_uniffi.kt" tests/kotlin/*.kt
 
 java --enable-native-access=ALL-UNNAMED \
-    -Djna.library.path="$here/target/release" \
+    -Djna.library.path="$target/release" \
     -classpath "$out/emls-test.jar:$jna_jar" EmlsTestKt

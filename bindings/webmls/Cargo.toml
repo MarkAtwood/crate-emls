@@ -1,0 +1,67 @@
+[package]
+name = "emls-webmls"
+description = "A polyfill of Firefox's experimental WebMLS API (window.MLS) on emls, for wasm32"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own, so the main build and its no_std and cargo-deny
+# checks never see wasm-bindgen and js-sys.
+[workspace]
+
+[lib]
+# cdylib for wasm-bindgen; rlib for the unit tests, natively and under
+# wasm-bindgen-test.
+crate-type = ["cdylib", "rlib"]
+name = "emls_webmls"
+
+[dependencies]
+emls = { path = "../../crates/emls" }
+emls-codec = { path = "../../crates/emls-codec" }
+emls-crypto = { path = "../../crates/emls-crypto" }
+# Only the RFC 9420 suites: Firefox uses suite 0x0001 alone, and leaving
+# out ML-KEM, ML-DSA and X448 keeps the wasm module small.
+emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto", default-features = false }
+js-sys = "0.3.107"
+thiserror = "2"
+# Wiping record values, many of them secrets, when the mirror drops them.
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+wasm-bindgen = "=0.2.130"
+
+# The native unit tests draw randomness from the OS; under wasm they use
+# the polyfill's own crypto.getRandomValues source, so getrandom never
+# reaches the wasm32 build.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+getrandom = "0.4.4"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+
+[lints.rust]
+# Not `unsafe_code = "forbid"` as in the main workspace: wasm-bindgen's
+# macros expand to `extern "C"` functions with unsafe blocks. This
+# crate's own code has none.
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+# Debug info only: wasm-bindgen reads the target_features section.
+strip = "debuginfo"
+debug = false
+
+[profile.test]
+opt-level = 1

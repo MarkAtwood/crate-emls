@@ -7,11 +7,11 @@
 )]
 
 use emls_uniffi::{
-    CallbackError, ChangeSet, ChangeWriter, CommitOptions, Credential, DEFAULT_CIPHER_SUITE,
-    EmlsError, ExternalJoinParams, Group, GroupEvent, GroupPolicy, KeySigner, LeafParams, Lifetime,
-    Padding, Part, Received, SELF_REMOVE_PROPOSAL, Sender, SentApplication, Signer, WireFormat,
-    create_group, create_key_package, default_policy, join_group, join_group_external, load_group,
-    welcome_key_package_refs,
+    CallbackError, ChangeSet, ChangeWriter, CommitOptions, Credential, CredentialRules,
+    DEFAULT_CIPHER_SUITE, EmlsError, ExternalJoinParams, Group, GroupEvent, GroupPolicy, KeySigner,
+    LeafParams, Lifetime, Padding, Part, Received, SELF_REMOVE_PROPOSAL, Sender, SentApplication,
+    Signer, WireFormat, create_group, create_key_package, default_policy, join_group,
+    join_group_external, load_group, welcome_key_package_refs,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -245,11 +245,13 @@ fn alice_and_bob(alice: &Client, bob: &Client) -> (Arc<Group>, Arc<Group>) {
         b"group".to_vec(),
         alice.leaf(),
         default_policy(),
+        CredentialRules::unverified(),
         alice.signer(),
         alice.writer(),
     )
     .expect("creates");
-    let kp = create_key_package(NOW, bob.leaf(), bob.signer()).expect("creates a KeyPackage");
+    let kp = create_key_package(NOW, bob.leaf(), CredentialRules::unverified(), bob.signer())
+        .expect("creates a KeyPackage");
     let commit = alice_group
         .commit(
             NOW,
@@ -284,6 +286,7 @@ fn alice_and_bob(alice: &Client, bob: &Client) -> (Arc<Group>, Arc<Group>) {
         kp.private,
         None,
         default_policy(),
+        CredentialRules::unverified(),
         bob.writer(),
     )
     .expect("joins");
@@ -340,7 +343,8 @@ fn members_exchange_messages_commit_and_reload_from_stored_parts() {
     bob.assert_stored(&bob_group);
 
     // Bob restarts: the group comes back from what the writer stored.
-    let bob_group = load_group(bob.store.parts(b"group")).expect("loads");
+    let bob_group =
+        load_group(bob.store.parts(b"group"), CredentialRules::unverified()).expect("loads");
     let update = bob_group
         .commit(NOW, options(), bob.signer(), bob.writer())
         .expect("commits an update");
@@ -489,6 +493,7 @@ fn each_joiner_gets_its_own_welcome() {
         b"group".to_vec(),
         alice.leaf(),
         default_policy(),
+        CredentialRules::unverified(),
         alice.signer(),
         alice.writer(),
     )
@@ -496,7 +501,10 @@ fn each_joiner_gets_its_own_welcome() {
     let joiners = [Client::new("bob"), Client::new("carol")];
     let kps: Vec<_> = joiners
         .iter()
-        .map(|c| create_key_package(NOW, c.leaf(), c.signer()).expect("creates a KeyPackage"))
+        .map(|c| {
+            create_key_package(NOW, c.leaf(), CredentialRules::unverified(), c.signer())
+                .expect("creates a KeyPackage")
+        })
         .collect();
     let commit = alice_group
         .commit(
@@ -543,6 +551,7 @@ fn each_joiner_gets_its_own_welcome() {
             kp.private,
             None,
             default_policy(),
+            CredentialRules::unverified(),
             client.writer(),
         )
         .expect("joins");
@@ -843,7 +852,13 @@ fn proposals_by_reference_are_committed() {
     let carol = Client::new("carol");
     let (alice_group, bob_group) = alice_and_bob(&alice, &bob);
 
-    let kp = create_key_package(NOW, carol.leaf(), carol.signer()).expect("creates");
+    let kp = create_key_package(
+        NOW,
+        carol.leaf(),
+        CredentialRules::unverified(),
+        carol.signer(),
+    )
+    .expect("creates");
     let add = bob_group
         .propose_add(
             NOW,
@@ -891,6 +906,7 @@ fn proposals_by_reference_are_committed() {
         kp.private,
         None,
         default_policy(),
+        CredentialRules::unverified(),
         carol.writer(),
     )
     .expect("joins")
@@ -1008,6 +1024,7 @@ fn a_client_joins_by_external_commit() {
             authenticated_data: Vec::new(),
             policy: default_policy(),
         },
+        CredentialRules::unverified(),
         carol.signer(),
     )
     .expect("starts an external join");
@@ -1067,19 +1084,23 @@ fn malformed_input_is_a_decode_error() {
         b"g".to_vec(),
         alice.leaf(),
         default_policy(),
+        CredentialRules::unverified(),
         alice.signer(),
         alice.writer(),
     )
     .expect("creates");
     let result = group.process(NOW, vec![0, 1, 0xff], alice.writer());
     assert!(matches!(result, Err(EmlsError::Decode { .. })));
-    let result = load_group(vec![Part {
-        key: vec![0xff],
-        value: vec![],
-    }]);
+    let result = load_group(
+        vec![Part {
+            key: vec![0xff],
+            value: vec![],
+        }],
+        CredentialRules::unverified(),
+    );
     assert!(matches!(result, Err(EmlsError::Decode { .. })));
     assert!(matches!(
-        load_group(Vec::new()),
+        load_group(Vec::new(), CredentialRules::unverified()),
         Err(EmlsError::InvalidState { .. })
     ));
 }
@@ -1108,12 +1129,14 @@ fn a_group_keeps_its_policy() {
         b"policy".to_vec(),
         alice.leaf(),
         policy,
+        CredentialRules::unverified(),
         alice.signer(),
         alice.writer(),
     )
     .expect("creates");
     assert_eq!(group.policy(), policy);
-    let reloaded = load_group(alice.store.parts(b"policy")).expect("loads");
+    let reloaded =
+        load_group(alice.store.parts(b"policy"), CredentialRules::unverified()).expect("loads");
     assert_eq!(reloaded.policy(), policy);
 }
 
@@ -1130,13 +1153,20 @@ fn a_member_cap_refuses_a_third_member() {
             max_members: Some(2),
             ..default_policy()
         },
+        CredentialRules::unverified(),
         alice.signer(),
         alice.writer(),
     )
     .expect("creates");
     let add = |name: &'static str| {
         let client = Client::new(name);
-        let kp = create_key_package(NOW, client.leaf(), client.signer()).expect("creates");
+        let kp = create_key_package(
+            NOW,
+            client.leaf(),
+            CredentialRules::unverified(),
+            client.signer(),
+        )
+        .expect("creates");
         group.commit(
             NOW,
             CommitOptions {
@@ -1195,7 +1225,8 @@ fn members_rotate_their_signature_keys() {
         .merge(commit.staged, alice.writer())
         .expect("merges");
     bob.process(&bob_group, &commit.commit);
-    let bob_group = load_group(bob.store.parts(b"group")).expect("Bob reloads");
+    let bob_group =
+        load_group(bob.store.parts(b"group"), CredentialRules::unverified()).expect("Bob reloads");
     let hi = bob_group
         .send_application(
             NOW,
@@ -1225,7 +1256,8 @@ fn members_rotate_their_signature_keys() {
         .merge(commit.staged, alice.writer())
         .expect("merges");
     bob.process(&bob_group, &commit.commit);
-    let alice_group = load_group(alice.store.parts(b"group")).expect("Alice reloads");
+    let alice_group = load_group(alice.store.parts(b"group"), CredentialRules::unverified())
+        .expect("Alice reloads");
     let hello = alice_group
         .send_application(
             NOW,
@@ -1284,6 +1316,7 @@ fn past_epochs_expire_and_are_adopted() {
             authenticated_data: Vec::new(),
             policy: default_policy(),
         },
+        CredentialRules::unverified(),
         bob.signer(),
     )
     .expect("Bob starts his rejoin");
@@ -1313,6 +1346,7 @@ fn past_epochs_expire_and_are_adopted() {
         b"aging".to_vec(),
         carol.leaf(),
         policy,
+        CredentialRules::unverified(),
         carol.signer(),
         carol.writer(),
     )
@@ -1350,11 +1384,13 @@ fn a_welcome_reusing_a_stored_group_id_is_refused() {
         b"group".to_vec(),
         mallory.leaf(),
         default_policy(),
+        CredentialRules::unverified(),
         mallory.signer(),
         mallory.writer(),
     )
     .expect("creates");
-    let kp = create_key_package(NOW, bob.leaf(), bob.signer()).expect("creates a KeyPackage");
+    let kp = create_key_package(NOW, bob.leaf(), CredentialRules::unverified(), bob.signer())
+        .expect("creates a KeyPackage");
     let commit = impostor
         .commit(
             NOW,
@@ -1373,6 +1409,7 @@ fn a_welcome_reusing_a_stored_group_id_is_refused() {
         kp.private,
         None,
         default_policy(),
+        CredentialRules::unverified(),
         bob.writer(),
     );
     assert!(

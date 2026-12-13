@@ -7,6 +7,13 @@ sans-IO implementation of the Messaging Layer Security protocol
 **Status: early (0.x) and unaudited.** The API may change between minor
 versions.
 
+```toml
+[dependencies]
+emls = "0.1"
+emls-crypto-rustcrypto = "0.1" # a crypto backend: every RFC 9420 suite
+getrandom = { version = "0.4", features = ["sys_rng"] } # or bring your own randomness
+```
+
 This crate holds the MLS messages, the ratchet tree, the key schedule and
 secret tree, the RFC 9420 §12 validation engine, and two roles built on
 that one engine:
@@ -54,8 +61,8 @@ reloading, and is the emls side of the
 
 The drafts beyond RFC 9420 are separate crates that register handlers:
 `emls-extensions` (draft-ietf-mls-extensions-11), `emls-semiprivate`,
-`emls-targeted`, `emls-ratchet-tree-options`, and the credential crates
-`emls-x509` and `emls-didwebvh`. See the
+`emls-targeted`, `emls-ratchet-tree-options`, the credential crates
+`emls-x509` and `emls-didwebvh`, and the experimental `emls-zero-trust`. See the
 [workspace README](https://github.com/MarkAtwood/crate-emls#readme) for the
 feature matrix, interoperability and benchmark results.
 

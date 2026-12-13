@@ -14,6 +14,10 @@
 //!   changes a group hands it the changes, and takes effect only once the
 //!   write succeeded. [`load_group`] rebuilds a group from the stored
 //!   parts.
+//! - **Credentials** are checked by the [`CredentialRules`] a group is
+//!   created, joined or loaded with: a foreign [`CredentialVerifier`], the
+//!   built-in X.509 chain verifier over the caller's trust anchors, or
+//!   none.
 //!
 //! The registry includes the `emls-extensions` add-on with no
 //! application components, for SelfRemove.
@@ -21,11 +25,14 @@
 uniffi::setup_scaffolding!();
 
 mod callbacks;
+mod credentials;
 mod error;
 mod group;
 mod types;
+mod x509;
 
 pub use callbacks::{ChangeWriter, KeySigner, Signer};
+pub use credentials::{CredentialRules, CredentialVerifier, LeafCheck, LeafOrigin};
 pub use error::{CallbackError, EmlsError};
 pub use group::{
     CommitOptions, CommitResult, ExternalJoin, Group, SentApplication, SentProposal, StagedCommit,
@@ -65,31 +72,27 @@ pub const SELF_REMOVE_PROPOSAL: u16 = emls_extensions::SELF_REMOVE.0;
 static CRYPTO: RustCryptoProvider = RustCryptoProvider;
 
 /// The registry: RFC 9420 and `emls-extensions` (for SelfRemove), with no
-/// application components.
+/// application components and no credential rules. It decodes messages;
+/// each [`CredentialRules`] adds its handlers to a copy of it.
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut registry = Registry::new();
     emls_extensions::register(&mut registry, []);
     registry
 });
 
-/// Returns the bindings' registry.
+/// Returns the bindings' registry, without credential rules.
 pub(crate) fn registry() -> &'static Registry {
     &REGISTRY
 }
 
-/// Returns the environment of an operation at time `now`.
-pub(crate) fn env(now: u64) -> Env<'static> {
+/// Returns the environment of an operation at time `now` that runs with
+/// `registry`, that of the group's [`CredentialRules`].
+pub(crate) fn env(registry: &Registry, now: u64) -> Env<'_> {
     Env {
         crypto: &CRYPTO,
-        registry: registry(),
+        registry,
         now,
     }
-}
-
-/// Returns the environment of an operation that checks no lifetime
-/// (exporting a secret, framing a GroupInfo), which so takes no `now`.
-pub(crate) fn env_without_time() -> Env<'static> {
-    env(0)
 }
 
 /// Returns the backend's operations for `cipher_suite`.
@@ -126,19 +129,23 @@ pub fn default_policy() -> GroupPolicy {
 /// Creates a KeyPackage at time `now`, signed by `signer`, and returns it
 /// with its private keys, which the caller stores until a Welcome for it
 /// arrives (look it up by reference with [`welcome_key_package_refs`]).
+/// Its credential is checked with `rules`, as the groups it joins will
+/// check it.
 ///
 /// # Errors
 ///
-/// Returns [`EmlsError::UnsupportedCipherSuite`], and
+/// Returns [`EmlsError::UnsupportedCipherSuite`],
 /// [`EmlsError::SignerFailed`] if the signer fails or its signatures do not
-/// verify with `params.signature_key`.
+/// verify with `params.signature_key`, and [`EmlsError::Check`]
+/// (`AddOnRule`) if `rules` refuse the credential.
 #[uniffi::export]
 pub fn create_key_package(
     now: u64,
     params: LeafParams,
+    rules: Arc<CredentialRules>,
     signer: Arc<dyn Signer>,
 ) -> Result<NewKeyPackage, EmlsError> {
-    let env = env(now);
+    let env = env(rules.registry(), now);
     suite(params.cipher_suite)?;
     let step = core_create_key_package(
         &env,
@@ -166,23 +173,25 @@ pub fn create_key_package(
 
 /// Creates a one-member group with ID `group_id` (RFC 9420 recommends
 /// random bytes as long as the suite's hash) at time `now`, writes it, and
-/// returns it.
+/// returns it. The group checks credentials with `rules`.
 ///
 /// # Errors
 ///
-/// Returns [`EmlsError::UnsupportedCipherSuite`], and
+/// Returns [`EmlsError::UnsupportedCipherSuite`],
 /// [`EmlsError::SignerFailed`] or [`EmlsError::StoreFailed`] if a callback
-/// fails.
+/// fails, and [`EmlsError::Check`] (`AddOnRule`) if `rules` refuse the
+/// creator's credential.
 #[uniffi::export]
 pub fn create_group(
     now: u64,
     group_id: Vec<u8>,
     params: LeafParams,
     policy: GroupPolicy,
+    rules: Arc<CredentialRules>,
     signer: Arc<dyn Signer>,
     writer: Arc<dyn ChangeWriter>,
 ) -> Result<Arc<Group>, EmlsError> {
-    let env = env(now);
+    let env = env(rules.registry(), now);
     suite(params.cipher_suite)?;
     let step = CoreGroup::create(
         &env,
@@ -207,7 +216,7 @@ pub fn create_group(
             GroupEvent::GroupCreated,
         )
         .map_err(EmlsError::store)?;
-    Ok(Group::wrap(created.group))
+    Ok(Group::wrap(created.group, rules.registry().clone()))
 }
 
 /// Returns the references of the KeyPackages a Welcome (`MLSMessage`) is
@@ -240,15 +249,21 @@ pub struct Joined {
 /// Joins a group from a Welcome (`MLSMessage`) at time `now`, using the
 /// KeyPackage (`MLSMessage`) it is for and that KeyPackage's private keys;
 /// `ratchet_tree` is needed when the Welcome does not carry the tree.
-/// Writes the group (with `create` set) and returns it.
+/// Writes the group (with `create` set) and returns it. Every member's
+/// credential in the tree is checked with `rules` (as
+/// [`LeafOrigin::Tree`]), and so are later ones.
 ///
 /// # Errors
 ///
 /// Returns [`EmlsError::Check`] for a Welcome that fails a check
-/// (`WelcomeNotForUs` if it is for another KeyPackage),
-/// [`EmlsError::Decode`] for malformed input, and
-/// [`EmlsError::StoreFailed`].
+/// (`WelcomeNotForUs` if it is for another KeyPackage, `AddOnRule` if
+/// `rules` refuse a member's credential), [`EmlsError::Decode`] for
+/// malformed input, and [`EmlsError::StoreFailed`].
 #[uniffi::export]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a flat foreign function; Kotlin callers name the arguments"
+)]
 pub fn join_group(
     now: u64,
     welcome: Vec<u8>,
@@ -256,9 +271,10 @@ pub fn join_group(
     private: KeyPackagePrivate,
     ratchet_tree: Option<Vec<u8>>,
     policy: GroupPolicy,
+    rules: Arc<CredentialRules>,
     writer: Arc<dyn ChangeWriter>,
 ) -> Result<Joined, EmlsError> {
-    let env = env(now);
+    let env = env(rules.registry(), now);
     let MlsMessageBody::Welcome(welcome) = decode_message(&welcome)?.body else {
         return Err(EmlsError::invalid_argument(
             "expected an MLSMessage carrying a Welcome",
@@ -291,7 +307,7 @@ pub fn join_group(
         )
         .map_err(EmlsError::store)?;
     Ok(Joined {
-        group: Group::wrap(joined.group),
+        group: Group::wrap(joined.group, rules.registry().clone()),
         consumed_key_package: joined.consumed.map(|r| r.0),
     })
 }
@@ -321,23 +337,25 @@ pub struct ExternalJoinParams {
 /// (`MLSMessage`, see [`Group::group_info`]) at time `now`;
 /// `ratchet_tree` is needed when the GroupInfo does not carry the tree.
 /// Send [`ExternalJoin::commit`], and call [`ExternalJoin::accept`] once
-/// the delivery service accepted it.
+/// the delivery service accepted it. The joined group checks credentials
+/// with `rules`, starting with those in its tree and the joiner's own.
 ///
 /// # Errors
 ///
 /// Returns [`EmlsError::Check`] for a GroupInfo that fails a check
-/// (`NoExternalPub` if it does not allow external joins),
-/// [`EmlsError::Decode`] for malformed input, and
-/// [`EmlsError::SignerFailed`].
+/// (`NoExternalPub` if it does not allow external joins, `AddOnRule` if
+/// `rules` refuse a credential), [`EmlsError::Decode`] for malformed
+/// input, and [`EmlsError::SignerFailed`].
 #[uniffi::export]
 pub fn join_group_external(
     now: u64,
     group_info: Vec<u8>,
     ratchet_tree: Option<Vec<u8>>,
     params: ExternalJoinParams,
+    rules: Arc<CredentialRules>,
     signer: Arc<dyn Signer>,
 ) -> Result<Arc<ExternalJoin>, EmlsError> {
-    let env = env(now);
+    let env = env(rules.registry(), now);
     let MlsMessageBody::GroupInfo(group_info) = decode_message(&group_info)?.body else {
         return Err(EmlsError::invalid_argument(
             "expected an MLSMessage carrying a GroupInfo",
@@ -366,19 +384,25 @@ pub fn join_group_external(
         },
         &NoPsks,
     )?;
-    ExternalJoin::wrap(drive(step, &env, &*signer)?, resync)
+    ExternalJoin::wrap(
+        drive(step, &env, &*signer)?,
+        resync,
+        rules.registry().clone(),
+    )
 }
 
 /// Rebuilds a group from the parts the caller stored, as the change sets
-/// written so far left them.
+/// written so far left them. The group checks credentials with `rules`,
+/// which are not stored: pass the rules the group was created or joined
+/// with.
 ///
 /// # Errors
 ///
 /// Returns [`EmlsError::Decode`] for a malformed key or part and
 /// [`EmlsError::InvalidState`] if the parts do not form a member's group.
 #[uniffi::export]
-pub fn load_group(parts: Vec<Part>) -> Result<Arc<Group>, EmlsError> {
+pub fn load_group(parts: Vec<Part>, rules: Arc<CredentialRules>) -> Result<Arc<Group>, EmlsError> {
     let decoded = decode_parts(&parts)?;
-    let group = CoreGroup::from_parts(decoded.iter().map(|(k, v)| (k, *v)), registry())?;
-    Ok(Group::wrap(group))
+    let group = CoreGroup::from_parts(decoded.iter().map(|(k, v)| (k, *v)), rules.registry())?;
+    Ok(Group::wrap(group, rules.registry().clone()))
 }

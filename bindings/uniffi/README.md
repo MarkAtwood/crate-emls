@@ -6,7 +6,8 @@ release when written, using the proc-macro approach (no UDL). Kotlin is the
 first target and is tested on the JVM through JNA; the same library serves
 Android.
 
-This is phase 1 of the bindings work. It is a cargo workspace of its own,
+This is phase 1 of the bindings work, with credential verification from
+phase 2. It is a cargo workspace of its own,
 like `bench/` and `interop/*`, so the main workspace's `no_std` build and
 cargo-deny check never see UniFFI.
 
@@ -21,15 +22,29 @@ every operation that checks a lifetime takes it.
 // Top level
 fun supportedCipherSuites(): List<UShort>
 fun defaultPolicy(): GroupPolicy
-fun createKeyPackage(now: ULong, params: LeafParams, signer: Signer): NewKeyPackage
+fun createKeyPackage(now: ULong, params: LeafParams, rules: CredentialRules, signer: Signer): NewKeyPackage
 fun createGroup(now: ULong, groupId: ByteArray, params: LeafParams, policy: GroupPolicy,
-                signer: Signer, writer: ChangeWriter): Group
+                rules: CredentialRules, signer: Signer, writer: ChangeWriter): Group
 fun welcomeKeyPackageRefs(welcome: ByteArray): List<ByteArray>
 fun joinGroup(now: ULong, welcome: ByteArray, keyPackage: ByteArray, private: KeyPackagePrivate,
-              ratchetTree: ByteArray?, policy: GroupPolicy, writer: ChangeWriter): Joined
+              ratchetTree: ByteArray?, policy: GroupPolicy, rules: CredentialRules,
+              writer: ChangeWriter): Joined
 fun joinGroupExternal(now: ULong, groupInfo: ByteArray, ratchetTree: ByteArray?,
-                      params: ExternalJoinParams, signer: Signer): ExternalJoin
-fun loadGroup(parts: List<Part>): Group
+                      params: ExternalJoinParams, rules: CredentialRules, signer: Signer): ExternalJoin
+fun loadGroup(parts: List<Part>, rules: CredentialRules): Group
+
+class CredentialRules {                                  // see "Credential verification"
+    companion object { fun unverified(): CredentialRules
+                       fun withVerifier(verifier: CredentialVerifier): CredentialRules
+                       fun x509(trustAnchors: List<ByteArray>, expiryGraceSecs: ULong): CredentialRules }
+}
+interface CredentialVerifier {                           // implement in Kotlin; throw to refuse
+    fun verify(credential: Credential, signatureKey: ByteArray, check: LeafCheck)
+    fun successor(old: Credential, new: Credential, check: LeafCheck)
+}
+data class LeafCheck(origin: LeafOrigin, now: ULong)
+enum class LeafOrigin { KEY_PACKAGE, ADD, UPDATE, COMMIT, EXTERNAL_COMMIT, TREE, NEW_GROUP,
+                        EXTERNAL_SENDER, OTHER }
 
 class Group {
     fun groupId(): ByteArray; fun epoch(): ULong; fun cipherSuite(): UShort; fun ownLeaf(): UInt
@@ -73,7 +88,7 @@ sealed class EmlsException { Check(check, detail), FutureEpoch, PastEpoch, Epoch
                              UnsupportedCipherSuite(cipherSuite), InvalidArgument(reason),
                              InvalidState(reason), Protocol(reason) }
 sealed class CallbackException { Failed(reason), Unavailable(reason), AlreadyExists }
-                                                                     // thrown by Signer and ChangeWriter
+                                       // thrown by Signer, ChangeWriter and CredentialVerifier
 ```
 
 Records: `LeafParams` (suite, credential, signature key, capabilities,
@@ -131,6 +146,81 @@ change. The epoch errors are separate: `FutureEpoch` (hold the message and
 retry after the next commit), `PastEpoch` (drop it), `EpochChanged` (the
 group moved on between preparing and finishing an operation, as when another
 member's commit won: prepare it again).
+
+## Credential verification
+
+Every function that creates, joins or loads a group, and
+`createKeyPackage`, takes the `CredentialRules` the group checks its
+members' credentials with. The rules run wherever RFC 9420 §7.3 validates
+a leaf (a KeyPackage, an Add, an Update, an UpdatePath, every leaf of a
+tree joined) and wherever §5.3.1 has a member's credential replaced (an
+Update, a commit's own new leaf, a rejoin). Rules are code, not group
+state: they are not stored with the group, so `loadGroup` must be given
+the rules the group was created or joined with. The parameter has no
+default, so that a group is never loaded without checks by omission.
+
+- `CredentialRules.unverified()` checks nothing beyond emls's identity
+  rule (a `Basic` identity cannot change; another credential can be
+  replaced only by an identical one). The application then authenticates
+  members some other way. Phase 1 behaved like this.
+- `CredentialRules.withVerifier(verifier)` asks a `CredentialVerifier`
+  implemented in Kotlin. `verify` gets each credential with the leaf's
+  signature key and a `LeafCheck` (why it is checked, and the operation's
+  `now` to check validity periods against), including every credential
+  in the group's `external_senders` (origin `EXTERNAL_SENDER`);
+  `successor` gets a member's old and new credential. An `X509` credential reaches `verify` only after
+  emls-x509's checks: canonical DER, and an end-entity key identical to
+  the leaf's signature key. For `X509` credentials `successor` alone
+  decides; for `Basic` ones emls's identity rule still runs after it.
+- `CredentialRules.x509(trustAnchors, expiryGraceSecs)` is a built-in chain
+  verifier: it accepts only `X509` credentials, for members and external
+  senders alike, whose chain leads to one of
+  the anchors (DER certificates, of which only the subject and key are
+  used), with every certificate valid at `now` give or take
+  `expiryGraceSecs` seconds (at most 30 days; more is refused), except for the leaves of a tree a client joins, whose
+  certificates may have expired since they were added, and for external
+  senders, which are checked the same way at a join as when they are
+  introduced: their certificates may expire without making the group
+  unjoinable. A credential may be
+  replaced only by one presenting the same identifiers (subject
+  alternative names, or the subject without them). It checks signatures by
+  Ed25519, Ed448 and ECDSA (P-256/SHA-256, P-384/SHA-384, P-521/SHA-512;
+  no RSA), CA basicConstraints, keyUsage and path length constraints, and
+  refuses any critical extension other than basicConstraints, keyUsage and
+  subjectAltName, any extension twice, extensions in a certificate older
+  than v3, and any chain of more than eight certificates. Names
+  are compared octet for octet, and revocation is not checked. Anything
+  else (RSA, name constraints, policies, revocation) needs a
+  `CredentialVerifier`; `tests/kotlin/CredentialsTest.kt` has one built
+  on the JDK's `CertPathValidator`, which handles time as the built-in
+  rules do: a grace period, and no validity check on a joined tree's
+  leaves or on external senders.
+
+  This verifier is deliberately small. What `x509()` accepts and refuses
+  changes only to fix a defect, and such a change is called out in the
+  changelog: members whose verifiers disagree on a credential fork the
+  group, so the members of a group must move to the fix together. A full PKIX verifier from a maintained
+  stack, such as rustls-webpki behind emls-x509's `ChainVerifier`, may be
+  offered later as a separate constructor beside it, bringing RSA, name
+  constraints and CRLs to groups that choose it.
+
+A verifier returns normally to accept. Any exception it throws, a
+`CallbackException` or any other (a `CertPathValidatorException`, an
+`IllegalStateException`), refuses: the operation fails with
+`EmlsException.Check` with `check == "AddOnRule"` and the exception's
+message in `detail`, and the group is unchanged. The member's own
+operations are checked the same way, so a member does not send a
+KeyPackage, a group or a commit its peers would refuse. An exception never
+crosses back into Rust as a panic.
+
+Every member must reach the same verdict on every credential, or the group
+forks: members whose verifiers disagree (other anchors, other times, one
+seeing a revocation) process the same commit differently. Refuse only what
+every member is sure to refuse; `expiryGraceSecs` exists because members
+process a commit at different times. A verifier runs on the operation's
+thread with the group locked, so it must not call into the same group, and
+it should not block on the network: fetch revocation data elsewhere and
+let the verifier read a cache.
 
 ## Persistence contract
 
@@ -230,7 +320,8 @@ background thread (Room's `runInTransaction`, SQLite, or a file write).
   the lock is the binding's, and it serializes the operations on one group,
   which the core requires anyway (see `emls-driver`'s "one task per group").
   Different groups run in parallel.
-- Every call is synchronous and blocking. The `Signer` and `ChangeWriter`
+- Every call is synchronous and blocking. The `Signer`, `ChangeWriter` and
+  `CredentialVerifier`
   are called on the calling thread **while the group is locked**: they must
   not call back into the same group, or the thread deadlocks.
 - Nothing is async, nothing spawns threads, sleeps, spins or reads a clock.
@@ -242,17 +333,18 @@ background thread (Room's `runInTransaction`, SQLite, or a file write).
 ## Running
 
 ```sh
-cargo test                      # the Rust test of the binding API (tests/api.rs)
+cargo test                      # the Rust tests of the binding API (tests/api.rs, tests/credentials.rs)
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
-./run-kotlin-test.sh            # the Kotlin test on the JVM (tests/kotlin/EmlsTest.kt)
+./run-kotlin-test.sh            # the Kotlin tests on the JVM (tests/kotlin/*.kt)
 cargo clean                     # the build output is large
 ```
 
 `run-kotlin-test.sh` builds the release library, generates the Kotlin
 sources with this crate's `uniffi-bindgen` binary (they are not committed),
-compiles them with the test using `kotlinc`, and runs it with JNA. It needs
-a JDK 17 or later, `curl`, `unzip` and `sha256sum`, and downloads, checking
+compiles them with the tests using `kotlinc`, and runs them with JNA. It needs
+a JDK 17 or later (with `keytool`, which issues the test certificates),
+`curl`, `unzip` and `sha256sum`, and downloads, checking
 pinned SHA-256 sums:
 
 | Tool | Version | SHA-256 |
@@ -260,7 +352,8 @@ pinned SHA-256 sums:
 | Kotlin compiler | 2.5.0 | `eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27` |
 | JNA | 5.19.1 | `4fb141dd8ef6b0585ffceea4bc49602fbc6312fa977e2c488794ea3e6aafecae` |
 
-They are kept in `$EMLS_UNIFFI_TOOLS` (default `target/uniffi-tools`, which
+They are kept in `$EMLS_UNIFFI_TOOLS` (default `uniffi-tools` in the build
+directory, `$CARGO_TARGET_DIR` or `target`, which
 `cargo clean` removes) and reused on later runs. No Gradle or Android SDK is
 needed.
 
@@ -275,13 +368,15 @@ The release profile here: `opt-level = "s"`, fat LTO, one codegen unit,
 
 | Build | `libemls_uniffi.so` | gzip -9 |
 |---|---:|---:|
-| default (all suites, post-quantum included) | 1.83 MB (1,834,336 B) | 0.76 MB |
-| `--no-default-features` (no ML-KEM, ML-DSA) | 1.57 MB (1,568,072 B) | |
+| default (all suites, post-quantum included) | 2.43 MB (2,425,312 B) | 0.97 MB |
+| `--no-default-features` (no ML-KEM, ML-DSA) | 2.15 MB (2,147,512 B) | |
 
-Of the default build, `.text` is 1.25 MB and `.eh_frame` 0.22 MB: the
+Of the default build, `.text` is 1.65 MB and `.eh_frame` 0.30 MB: the
 prebuilt standard library keeps its unwind tables even with
 `panic = "abort"`; rebuilding it (`-Z build-std`, nightly) would remove
-most of them.
+most of them. X.509 support (emls-x509 and its `x509-cert` and `der`
+parsers, and the built-in chain verifier) accounts for about 0.2 MB of the
+default build.
 
 Estimates per Android ABI, without the NDK: the LTO object of a static
 build for aarch64 has 15% less code and read-only data than x86_64's
@@ -290,14 +385,14 @@ and 32-bit code is usually 10 to 25% smaller again.
 
 | ABI | Estimated `.so` (default build) |
 |---|---:|
-| arm64-v8a | 1.55 to 1.7 MB |
-| x86_64 | about 1.8 MB (as measured) |
-| armeabi-v7a | 1.3 to 1.6 MB |
-| x86 | 1.6 to 1.8 MB |
+| arm64-v8a | 2.05 to 2.25 MB |
+| x86_64 | about 2.4 MB (as measured) |
+| armeabi-v7a | 1.7 to 2.1 MB |
+| x86 | 2.1 to 2.4 MB |
 
 An APK stores native libraries compressed or page-aligned uncompressed;
-compressed, each is about 40% of its size. The Kotlin bindings add about
-6,700 lines of source and JNA (about 2 MB of jar with its native stubs).
+compressed, each is about 40% of its size. The generated Kotlin bindings are about
+8,900 lines of source, and JNA adds about 2 MB of jar with its native stubs.
 
 ## Phase 2
 
@@ -308,8 +403,8 @@ compressed, each is about 40% of its size. The Kotlin bindings add about
   an emulator.
 - The hub role (`HubGroup`: follow, validate, apply), with the same
   writer contract.
-- The `emls-didwebvh` and `emls-x509` credential verifiers, with their
-  resolvers as foreign callbacks.
+- The `emls-didwebvh` credential verifier, with its resolver as a foreign
+  callback (X.509 is bound: see "Credential verification").
 - PSKs (external, resumption, application) through a foreign `PskStore`;
   phase 1 passes none.
 - Leaf changes (`LeafChange`: credential, capabilities, extensions) in

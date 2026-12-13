@@ -1,0 +1,16 @@
+{
+  "name": "emls-webmls",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A polyfill of Firefox's experimental WebMLS API (window.MLS) on emls compiled to wasm",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "js/mls.js",
+  "types": "js/mls.d.ts",
+  "files": ["js/", "pkg/"],
+  "scripts": {
+    "build": "cargo build --lib --release --target wasm32-unknown-unknown && wasm-bindgen --target web --out-dir pkg \"$(node -p \"JSON.parse(require('child_process').execSync('cargo metadata --format-version 1 --no-deps')).target_directory\")/wasm32-unknown-unknown/release/emls_webmls.wasm\"",
+    "pretest": "npm run build",
+    "test": "node --test test/mls.test.js"
+  }
+}

@@ -14,8 +14,12 @@
 // reports its public key, so his application messages are checked by
 // comparing keys rather than by verifying the signature.
 //
+// The groups here check no credentials (CredentialRules.unverified());
+// main ends with the credential tests of CredentialsTest.kt.
+//
 // run-kotlin-test.sh builds, generates the bindings, compiles and runs
-// this file; it exits non-zero on the first failed check.
+// this file with CredentialsTest.kt; it exits non-zero on the first
+// failed check.
 
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
@@ -106,6 +110,7 @@ fun main() {
     val groupId = "kotlin-group".toByteArray()
     val aliceStore = MemoryStore()
     val bobStore = MemoryStore()
+    val unverified = CredentialRules.unverified()
 
     val alice = KeySigner.generate(SUITE)
     val bobKeys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
@@ -115,9 +120,9 @@ fun main() {
     val bob = JdkEd25519Signer(bobKeys.private, bobPublic)
 
     // Alice creates the group and adds Bob through his KeyPackage.
-    val aliceGroup = createGroup(NOW, groupId, leaf("alice", alice.signatureKey()), defaultPolicy(), alice, aliceStore)
+    val aliceGroup = createGroup(NOW, groupId, leaf("alice", alice.signatureKey()), defaultPolicy(), unverified, alice, aliceStore)
     check(aliceStore.events.last() == GroupEvent.GroupCreated, "creating the group wrote it")
-    val kp = createKeyPackage(NOW, leaf("bob", bobPublic), bob)
+    val kp = createKeyPackage(NOW, leaf("bob", bobPublic), unverified, bob)
     val add = aliceGroup.commit(NOW, CommitOptions(add = listOf(kp.keyPackage), wireFormat = WireFormat.PUBLIC_MESSAGE, welcomePerJoiner = true), alice, aliceStore)
     check(aliceStore.events.last() is GroupEvent.CommitStaged, "the commit was staged before it was returned")
     aliceGroup.merge(add.staged, aliceStore)
@@ -128,7 +133,7 @@ fun main() {
     check(welcomeKeyPackageRefs(welcome).single().contentEquals(kp.reference), "the Welcome names Bob's KeyPackage")
 
     // Bob joins from the Welcome.
-    val joined = joinGroup(NOW, welcome, kp.keyPackage, kp.`private`, null, defaultPolicy(), bobStore)
+    val joined = joinGroup(NOW, welcome, kp.keyPackage, kp.`private`, null, defaultPolicy(), unverified, bobStore)
     var bobGroup = joined.group
     check(joined.consumedKeyPackage!!.contentEquals(kp.reference), "joining consumed Bob's KeyPackage")
     check(bobGroup.epoch() == 1UL && aliceGroup.epoch() == 1UL, "both are in epoch 1")
@@ -183,7 +188,7 @@ fun main() {
 
     // Bob restarts: his group comes back from his store.
     bobGroup.close()
-    bobGroup = loadGroup(bobStore.parts(groupId))
+    bobGroup = loadGroup(bobStore.parts(groupId), unverified)
     check(bobGroup.epoch() == 1UL, "Bob's reloaded group is in epoch 1")
 
     // Bob commits an update; Alice processes it.
@@ -247,5 +252,6 @@ fun main() {
     aliceGroup.close()
     bobGroup.close()
     alice.close()
+    credentialTests()
     println("PASS: ${aliceStore.events.size + bobStore.events.size} change sets written")
 }

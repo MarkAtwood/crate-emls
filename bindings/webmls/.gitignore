@@ -1,0 +1,4 @@
+/target/
+# wasm-bindgen output, from `npm run build`
+/pkg/
+/node_modules/

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Quality gate for emls: formatting, lints, tests, the examples, the
-# MSRV build, formatting and lints of the bench, fuzz and uniffi
-# workspaces, the uniffi binding's and the fuzz crate's tests, packaging,
+# MSRV build, formatting and lints of the bench, fuzz, uniffi and webmls
+# workspaces, the bindings' and the fuzz crate's tests, packaging,
 # the no_std and WebAssembly builds, the core's tests in WebAssembly,
 # and dependency policy. Run from anywhere; exits non-zero on the first failure.
 set -euo pipefail
@@ -41,13 +41,21 @@ cargo "+$MSRV" check --quiet --workspace --all-features
 # change breaks them without a root build noticing. The interop
 # workspaces, which build other MLS implementations, are left to their
 # own runs.
-for w in bench fuzz bindings/uniffi; do
+for w in bench fuzz bindings/uniffi bindings/webmls; do
   cargo fmt --check --manifest-path "$w/Cargo.toml"
   cargo clippy --quiet --manifest-path "$w/Cargo.toml" --all-targets -- -D warnings
 done
 # The binding's behaviour, which a change in emls can alter while it
 # still compiles; and the binding without its default `pq`.
 cargo test --quiet --manifest-path bindings/uniffi/Cargo.toml
+# The WebMLS polyfill natively, and its lints for the browser target it
+# ships for. ponytail: its tests under wasm and its JavaScript tests need
+# wasm-bindgen's runner and CLI at the pinned version, and Node; they are
+# `cargo test --target wasm32-unknown-unknown` and `npm test` in
+# bindings/webmls (README.md). Upgrade: install the pinned tools here as
+# wasmtime is installed below.
+cargo test --quiet --manifest-path bindings/webmls/Cargo.toml
+cargo clippy --quiet --manifest-path bindings/webmls/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
 # The fuzz crate's tests: the group target's model on its seeds and on
 # random programs, and the other targets' seeds, which a change in emls
 # can make fail or go stale. Release, as the model is slow in debug.
@@ -119,6 +127,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc -p emls-x509 --no-deps --quiet
 if command -v cargo-deny >/dev/null; then
   cargo deny --log-level error check
   cargo deny --manifest-path bindings/uniffi/Cargo.toml --config deny.toml --log-level error check
+  cargo deny --manifest-path bindings/webmls/Cargo.toml --config deny.toml --log-level error check
 elif [ "${EMLS_SKIP_DENY:-}" = 1 ]; then
   echo "check.sh: cargo-deny not installed; skipping dependency policy (EMLS_SKIP_DENY=1)" >&2
 else

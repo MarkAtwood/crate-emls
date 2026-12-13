@@ -8,8 +8,8 @@ behave differently.
 It compares **OpenMLS 0.9.2** (with `openmls_rust_crypto` 0.6.0,
 `openmls_basic_credential` 0.6.0 and `openmls_memory_storage` 0.6.0), the
 release emls’s interoperability tests and benchmarks run against, with
-emls’s main branch. OpenMLS 0.10 is in release candidates (0.10.0-rc.1 at
-the time of writing) and fixes some of the behaviour differences below;
+emls 0.1.0. OpenMLS 0.10 is in release candidates (0.10.0-rc.2 at the
+time of writing) and fixes some of the behaviour differences below;
 others may change. Check them against the release you use.
 
 ## Before you switch
@@ -36,6 +36,41 @@ which `cargo test` builds and
 `cargo run -p emls --example openmls_migration` runs end to end. The
 OpenMLS snippets were compiled and run against the 0.9.2 crates; they use
 `?` where errors are propagated.
+
+## In short
+
+Dependencies:
+
+```toml
+# OpenMLS
+openmls = "0.9"
+openmls_rust_crypto = "0.6"
+openmls_basic_credential = "0.6"
+openmls_memory_storage = "0.6"
+
+# emls
+emls = "0.1"
+emls-crypto-rustcrypto = "0.1"
+emls-driver = "0.1" # optional: persistence through your own async store
+```
+
+What changes in your code:
+
+- **No provider.** Each call takes an `Env` (the crypto provider, the
+  registry of add-ons, and the time) and a `RandomSource`.
+- **No storage provider.** Each operation returns `Changes`. Write them,
+  in one transaction, before you send or act on the result. Or let
+  `emls-driver` do it.
+- **Signing is a step.** `drive` with a `KeySigner` signs with a key in
+  memory. For an HSM or an async signer, answer `Step::NeedSignature`
+  yourself.
+- **Your own commit is a value.** `stage` it before sending it, `merge` it
+  once the delivery service accepts it, and drop it if the delivery service
+  refuses it. There is no pending-commit state to clear.
+- **One error type.** Protocol failures are `Error::Check(Check::…)`,
+  naming the RFC 9420 rule broken.
+- **Drafts are crates, not feature flags.** Each add-on registers itself
+  in the `Registry`.
 
 ## Moving existing groups
 

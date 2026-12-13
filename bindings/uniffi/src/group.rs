@@ -5,16 +5,18 @@ use crate::{
     ChangeSet, ChangeWriter, EmlsError, GroupEvent, Member, OsRandom, Padding, Part, Received,
     Signer, WireFormat,
     callbacks::{drive, drive_rotating},
-    env, env_without_time,
+    env,
     types::{core_padding, decode_key_package, decode_message, encode, encode_message},
 };
 use emls::{
+    Env,
     group::{
         CommitOptions as CoreCommitOptions, ExternalJoined, Group as CoreGroup, LeafChange, NoPsks,
         Outgoing, StagedCommit as CoreStagedCommit, Unsigned,
     },
     messages::{MlsMessageBody, Proposal},
     padding::Padding as CorePadding,
+    registry::Registry,
     state::Transaction,
     step::SignResponse,
     tree::LeafIndex,
@@ -67,6 +69,10 @@ fn persist<O>(
 pub struct Group {
     /// The group, locked for each operation.
     inner: Lock<CoreGroup>,
+    /// The registry of the group's
+    /// [`CredentialRules`](crate::CredentialRules), which every operation
+    /// runs with.
+    registry: Arc<Registry>,
 }
 
 impl core::fmt::Debug for Group {
@@ -76,27 +82,38 @@ impl core::fmt::Debug for Group {
 }
 
 impl Group {
-    /// Wraps `group`.
-    pub(crate) fn wrap(group: CoreGroup) -> Arc<Self> {
+    /// Wraps `group`, which runs with `registry`.
+    pub(crate) fn wrap(group: CoreGroup, registry: Arc<Registry>) -> Arc<Self> {
         Arc::new(Self {
             inner: Lock::new(group),
+            registry,
         })
     }
 
-    /// Signs `unsigned`, protects it, and writes the result before
-    /// returning the message, with what the core reported about it. The
-    /// signer's reported public key goes with
+    /// Returns the environment of an operation at time `now`.
+    fn env(&self, now: u64) -> Env<'_> {
+        env(&self.registry, now)
+    }
+
+    /// Returns the environment of an operation that checks no lifetime
+    /// (exporting a secret, framing a GroupInfo), which so takes no `now`.
+    fn env_without_time(&self) -> Env<'_> {
+        self.env(0)
+    }
+
+    /// Signs `unsigned`, protects it in `env`, and writes the result
+    /// before returning the message, with what the core reported about
+    /// it. The signer's reported public key goes with
     /// the signature, so an application message's signature is checked
     /// by comparing keys (see [`Signer::public_key`]).
     fn sign_and_send(
         group: &mut CoreGroup,
-        now: u64,
+        env: &Env<'_>,
         unsigned: Unsigned,
         padding: CorePadding,
         signer: &dyn Signer,
         writer: &dyn ChangeWriter,
     ) -> Result<(Vec<u8>, Outgoing), EmlsError> {
-        let env = env(now);
         let signature = signer
             .sign(unsigned.request().content.clone())
             .map_err(EmlsError::signer)?;
@@ -106,7 +123,7 @@ impl Group {
             signature,
             public_key: public_key.as_deref(),
         };
-        let tx = group.prepare_send(&env, &mut OsRandom, unsigned, response, padding)?;
+        let tx = group.prepare_send(env, &mut OsRandom, unsigned, response, padding)?;
         let message = encode(&tx.output().message)?;
         let generation = tx.output().generation;
         let out = persist(
@@ -130,10 +147,11 @@ impl Group {
         writer: &dyn ChangeWriter,
     ) -> Result<SentProposal, EmlsError> {
         let mut group = lock(&self.inner);
-        let unsigned = group.frame_proposal(&env(now), proposal, wire_format.into(), Vec::new())?;
+        let unsigned =
+            group.frame_proposal(&self.env(now), proposal, wire_format.into(), Vec::new())?;
         Self::sent_proposal(Self::sign_and_send(
             &mut group,
-            now,
+            &self.env(now),
             unsigned,
             CorePadding::NONE,
             signer,
@@ -227,7 +245,8 @@ impl Group {
     ) -> Result<Vec<u8>, EmlsError> {
         let length = usize::try_from(length)
             .map_err(|_| EmlsError::invalid_argument("length exceeds the address space"))?;
-        let secret = lock(&self.inner).export(&env_without_time(), &label, &context, length)?;
+        let secret =
+            lock(&self.inner).export(&self.env_without_time(), &label, &context, length)?;
         Ok(secret.as_bytes().to_vec())
     }
 
@@ -264,7 +283,7 @@ impl Group {
         include_tree: bool,
         signer: Arc<dyn Signer>,
     ) -> Result<Vec<u8>, EmlsError> {
-        let env = env_without_time();
+        let env = self.env_without_time();
         let step = lock(&self.inner).frame_group_info(
             &env,
             if include_tree {
@@ -302,7 +321,7 @@ impl Group {
     ) -> Result<Received, EmlsError> {
         let message = decode_message(&message)?;
         let mut group = lock(&self.inner);
-        let tx = group.prepare_process(&env(now), &message, &NoPsks)?;
+        let tx = group.prepare_process(&self.env(now), &message, &NoPsks)?;
         let received = Received::from_core(tx.output())?;
         let event = GroupEvent::MessageProcessed {
             received: received.clone(),
@@ -352,9 +371,15 @@ impl Group {
     ) -> Result<SentApplication, EmlsError> {
         let padding = core_padding(padding)?;
         let mut group = lock(&self.inner);
-        let unsigned = group.frame_application(&env(now), data, authenticated_data)?;
-        let (message, out) =
-            Self::sign_and_send(&mut group, now, unsigned, padding, &*signer, &*writer)?;
+        let unsigned = group.frame_application(&self.env(now), data, authenticated_data)?;
+        let (message, out) = Self::sign_and_send(
+            &mut group,
+            &self.env(now),
+            unsigned,
+            padding,
+            &*signer,
+            &*writer,
+        )?;
         let generation = out.generation.ok_or_else(|| EmlsError::Protocol {
             reason: "a sent PrivateMessage has no generation".into(),
         })?;
@@ -369,7 +394,9 @@ impl Group {
     /// # Errors
     ///
     /// Returns [`EmlsError::InvalidArgument`] if `key_package` is not a
-    /// KeyPackage, and the errors of [`Self::send_application`].
+    /// KeyPackage, [`EmlsError::Check`] (`AddOnRule`) if the group's
+    /// credential rules refuse its credential, and the errors of
+    /// [`Self::send_application`].
     pub fn propose_add(
         &self,
         now: u64,
@@ -443,7 +470,10 @@ impl Group {
     ///
     /// # Errors
     ///
-    /// The errors of [`Self::send_application`].
+    /// Returns [`EmlsError::Check`] (`AddOnRule`) if the group's credential
+    /// rules refuse this member's new leaf, for example because its
+    /// certificate has expired, and the errors of
+    /// [`Self::send_application`].
     pub fn propose_update(
         &self,
         now: u64,
@@ -451,7 +481,7 @@ impl Group {
         signer: Arc<dyn Signer>,
         writer: Arc<dyn ChangeWriter>,
     ) -> Result<SentProposal, EmlsError> {
-        let env = env(now);
+        let env = self.env(now);
         let mut group = lock(&self.inner);
         let step = group.frame_update(
             &env,
@@ -463,7 +493,7 @@ impl Group {
         let unsigned = drive(step, &env, &*signer)?;
         Self::sent_proposal(Self::sign_and_send(
             &mut group,
-            now,
+            &env,
             unsigned,
             CorePadding::NONE,
             &*signer,
@@ -492,7 +522,7 @@ impl Group {
         writer: Arc<dyn ChangeWriter>,
     ) -> Result<SentProposal, EmlsError> {
         let new_key = reported_key(&*new_signer)?;
-        let env = env(now);
+        let env = self.env(now);
         let mut group = lock(&self.inner);
         let step = group.frame_update(
             &env,
@@ -507,7 +537,7 @@ impl Group {
         let unsigned = drive_rotating(step, &env, &*signer, Some((&new_key, &*new_signer)))?;
         Self::sent_proposal(Self::sign_and_send(
             &mut group,
-            now,
+            &env,
             unsigned,
             CorePadding::NONE,
             &*signer,
@@ -558,7 +588,7 @@ impl Group {
         writer: Arc<dyn ChangeWriter>,
     ) -> Result<(), EmlsError> {
         let mut group = lock(&self.inner);
-        let tx = group.prepare_expire_past_epochs(&env(now))?;
+        let tx = group.prepare_expire_past_epochs(&self.env(now))?;
         if tx.changes().is_empty() {
             tx.apply();
             return Ok(());
@@ -594,10 +624,10 @@ impl Group {
         let parts = lock(&previous.inner).state().to_parts()?;
         let previous = emls::group::Group::from_parts(
             parts.put.iter().map(|(k, v)| (k, v.as_slice())),
-            env(now).registry,
+            &previous.registry,
         )?;
         let mut group = lock(&self.inner);
-        let tx = group.prepare_adopt_past_epochs(&env(now), previous)?;
+        let tx = group.prepare_adopt_past_epochs(&self.env(now), previous)?;
         persist(tx, &*writer, GroupEvent::PastEpochsAdopted)
     }
 
@@ -610,7 +640,10 @@ impl Group {
     ///
     /// # Errors
     ///
-    /// Returns [`EmlsError::Check`] for an invalid proposal list,
+    /// Returns [`EmlsError::Check`] for an invalid proposal list, or
+    /// (`AddOnRule`) if the group's credential rules refuse a credential
+    /// it adds or this member's new leaf in the commit's path, for example
+    /// because its certificate has expired,
     /// [`EmlsError::InvalidArgument`] for an entry of `options.add` that is
     /// not a KeyPackage, and the callbacks' errors. The group is then
     /// unchanged.
@@ -680,7 +713,7 @@ impl Group {
         rotation: Option<(Vec<u8>, &dyn Signer)>,
         writer: &dyn ChangeWriter,
     ) -> Result<CommitResult, EmlsError> {
-        let env = env(now);
+        let env = self.env(now);
         let mut proposals = Vec::with_capacity(options.add.len() + options.remove.len());
         for kp in &options.add {
             proposals.push(Proposal::Add(Box::new(decode_key_package(kp)?)));
@@ -803,6 +836,8 @@ pub struct ExternalJoin {
     /// Whether the join rejoins a group the member is still in, whose
     /// stored parts it then replaces.
     resync: bool,
+    /// The registry the joined group runs with.
+    registry: Arc<Registry>,
 }
 
 impl core::fmt::Debug for ExternalJoin {
@@ -812,12 +847,18 @@ impl core::fmt::Debug for ExternalJoin {
 }
 
 impl ExternalJoin {
-    /// Wraps a finished external join, a rejoin if `resync`.
-    pub(crate) fn wrap(joined: ExternalJoined, resync: bool) -> Result<Arc<Self>, EmlsError> {
+    /// Wraps a finished external join, a rejoin if `resync`, whose group
+    /// runs with `registry`.
+    pub(crate) fn wrap(
+        joined: ExternalJoined,
+        resync: bool,
+        registry: Arc<Registry>,
+    ) -> Result<Arc<Self>, EmlsError> {
         Ok(Arc::new(Self {
             commit: encode(&joined.message)?,
             inner: Lock::new(Some(joined)),
             resync,
+            registry,
         }))
     }
 }
@@ -855,7 +896,7 @@ impl ExternalJoin {
         let joined = slot
             .take()
             .expect("the slot was checked to be full under the same lock");
-        Ok(Group::wrap(joined.group))
+        Ok(Group::wrap(joined.group, self.registry.clone()))
     }
 }
 

@@ -1,5 +1,7 @@
 # emls
 
+[![crates.io](https://img.shields.io/crates/v/emls.svg)](https://crates.io/crates/emls)
+[![docs.rs](https://img.shields.io/docsrs/emls)](https://docs.rs/emls)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![MSRV: 1.95](https://img.shields.io/badge/MSRV-1.95-informational.svg)](Cargo.toml)
 [![Repository](https://img.shields.io/badge/github-MarkAtwood%2Fcrate--emls-lightgrey.svg)](https://github.com/MarkAtwood/crate-emls)
@@ -19,6 +21,20 @@ a browser through WebAssembly, and on a microcontroller.
 It is young. Releases are 0.x, so the API can change between minor
 versions, and nobody outside the project has reviewed it for security.
 Don't use it to protect real people's messages yet.
+
+## Using it
+
+```toml
+[dependencies]
+emls = "0.1"
+emls-crypto-rustcrypto = "0.1" # a crypto backend: every RFC 9420 suite
+getrandom = { version = "0.4", features = ["sys_rng"] } # or bring your own randomness
+```
+
+The API documentation is on [docs.rs](https://docs.rs/emls). Drafts
+beyond RFC 9420 are separate crates, listed [below](#crates). Coming
+from OpenMLS? [`docs/migrating-from-openmls.md`](docs/migrating-from-openmls.md)
+maps its calls to emls's and lists where the two behave differently.
 
 ## Why another one
 

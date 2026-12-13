@@ -173,6 +173,12 @@ impl From<Error> for EmlsError {
     fn from(e: Error) -> Self {
         match &e {
             Error::Check(check) => check.clone().into(),
+            // A leaf a credential rule refused, in a tree or a new leaf
+            // checked as one: the same refusal as `AddOnRule`, whichever
+            // path found it.
+            Error::Tree(emls::tree::TreeError::Rejected { reason, .. }) => {
+                Check::AddOnRule(reason.clone()).into()
+            }
             Error::Decode(e) => Self::Decode {
                 reason: e.to_string(),
             },

@@ -37,9 +37,19 @@ emls-codec = { path = "../../crates/emls-codec" }
 emls-crypto = { path = "../../crates/emls-crypto" }
 emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto", default-features = false, features = ["curve448"] }
 emls-extensions = { path = "../../crates/emls-extensions" }
+# With the x509-cert 0.3 accessors, for the built-in chain verifier.
+emls-x509 = { path = "../../crates/emls-x509", features = ["x509-cert-03"] }
 getrandom = "0.4.4"
 thiserror = "2"
 uniffi = "=0.33.0"
+
+[dev-dependencies]
+# Issuing test certificates, as emls-x509's own tests do.
+x509-cert = { version = "0.3.1", default-features = false, features = ["std", "builder"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["pkcs8"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"] }
+# The OID of SHA-256, for signing with P-256 in the certificate builder.
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 
 [lints.rust]
 # Not `unsafe_code = "forbid"` as in the main workspace: the UniFFI
