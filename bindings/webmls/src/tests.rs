@@ -43,8 +43,11 @@ impl Client {
     /// Returns a client whose credential's identity is `name`.
     fn new(name: &str) -> Self {
         let mut mls = polyfill();
-        let id = mls.generate_identity().unwrap();
-        let credential = Polyfill::generate_credential(name.as_bytes().to_vec()).unwrap();
+        let id = mls
+            .generate_identity()
+            .expect("the polyfill generates an identity");
+        let credential = Polyfill::generate_credential(name.as_bytes().to_vec())
+            .expect("a non-empty name makes a credential");
         Self {
             mls,
             id,
@@ -56,14 +59,14 @@ impl Client {
     fn key_package(&mut self) -> Vec<u8> {
         self.mls
             .generate_key_package(self.id.clone(), self.credential.clone())
-            .unwrap()
+            .expect("the client's KeyPackage is generated")
     }
 
     /// Creates a group and returns its ID.
     fn create(&mut self) -> Vec<u8> {
         self.mls
             .group_create(self.id.clone(), self.credential.clone())
-            .unwrap()
+            .expect("the client creates a group")
     }
 
     /// Processes `message` in `group`.
@@ -76,7 +79,7 @@ impl Client {
     fn send(&mut self, group: &[u8], data: &[u8]) -> Vec<u8> {
         self.mls
             .send(group.to_vec(), self.id.clone(), data.to_vec())
-            .unwrap()
+            .expect("the client sends in its group")
     }
 
     /// Exports a 32-byte secret of `group` under a fixed label and
@@ -90,14 +93,14 @@ impl Client {
                 b"context".to_vec(),
                 32,
             )
-            .unwrap()
+            .expect("32 bytes export from a held group")
     }
 
     /// Returns the group's epoch as Firefox encodes it.
     fn epoch(&self, group: &[u8]) -> Vec<u8> {
         self.mls
             .details(group.to_vec(), self.id.clone())
-            .unwrap()
+            .expect("the client holds the group")
             .epoch
     }
 }
@@ -114,14 +117,19 @@ fn alice_and_bob() -> (Client, Client, Vec<u8>) {
     let mut bob = Client::new("bob");
     let kp = bob.key_package();
     let group = alice.create();
-    let out = alice.mls.add(group.clone(), alice.id.clone(), kp).unwrap();
-    let echo = alice.receive(&group, &out.commit).unwrap();
+    let out = alice
+        .mls
+        .add(group.clone(), alice.id.clone(), kp)
+        .expect("Alice adds Bob");
+    let echo = alice
+        .receive(&group, &out.commit)
+        .expect("Alice processes her own commit");
     assert_eq!(echo.kind, ReceivedKind::CommitProcessed);
     assert_eq!(echo.epoch, Some(epoch(1)));
     let joined = bob
         .mls
-        .group_join(bob.id.clone(), out.welcome.expect("an add makes a Welcome"))
-        .unwrap();
+        .group_join(bob.id.clone(), out.welcome.expect("an Add makes a Welcome"))
+        .expect("Bob joins");
     assert_eq!(joined, group);
     (alice, bob, group)
 }
@@ -137,13 +145,18 @@ fn two_clients_create_join_message_and_export() {
     assert_eq!(group.len(), 32, "a group ID is as long as the suite's hash");
 
     let ct = bob.send(&group, b"Hello World !");
-    let pt = alice.receive(&group, &ct).unwrap();
+    let pt = alice
+        .receive(&group, &ct)
+        .expect("Alice decrypts Bob's message");
     assert_eq!(pt.kind, ReceivedKind::ApplicationMessagePlaintext);
     assert_eq!(pt.content.as_deref(), Some(&b"Hello World !"[..]));
 
     let ct = alice.send(&group, b"hi bob");
     assert_eq!(
-        bob.receive(&group, &ct).unwrap().content.as_deref(),
+        bob.receive(&group, &ct)
+            .expect("Bob decrypts Alice's message")
+            .content
+            .as_deref(),
         Some(&b"hi bob"[..])
     );
 
@@ -166,8 +179,16 @@ fn pending_commit_is_cleared_or_applied() {
     let group = alice.create();
     let (g, a) = (group.clone(), alice.id.clone());
 
-    alice.mls.add(g.clone(), a.clone(), kp.clone()).unwrap();
-    assert!(alice.mls.has_pending_commit(g.clone(), a.clone()).unwrap());
+    alice
+        .mls
+        .add(g.clone(), a.clone(), kp.clone())
+        .expect("Alice adds Bob");
+    assert!(
+        alice
+            .mls
+            .has_pending_commit(g.clone(), a.clone())
+            .expect("Alice holds the group")
+    );
     assert_eq!(
         alice.epoch(&group),
         epoch(0),
@@ -177,26 +198,39 @@ fn pending_commit_is_cleared_or_applied() {
         alice
             .mls
             .clear_pending_commit(g.clone(), a.clone())
-            .unwrap()
+            .expect("Alice holds the group")
     );
-    assert!(!alice.mls.has_pending_commit(g.clone(), a.clone()).unwrap());
+    assert!(
+        !alice
+            .mls
+            .has_pending_commit(g.clone(), a.clone())
+            .expect("Alice holds the group")
+    );
     assert!(matches!(
         alice.mls.apply_pending_commit(g.clone(), a.clone()),
         Err(Error::NoPendingCommit)
     ));
 
-    let out = alice.mls.add(g.clone(), a.clone(), kp).unwrap();
+    let out = alice
+        .mls
+        .add(g.clone(), a.clone(), kp)
+        .expect("Alice adds Bob again");
     let applied = alice
         .mls
         .apply_pending_commit(g.clone(), a.clone())
-        .unwrap();
+        .expect("Alice applies her pending commit");
     assert_eq!(applied.kind, ReceivedKind::CommitProcessed);
     assert_eq!(applied.epoch, Some(epoch(1)));
-    assert!(!alice.mls.has_pending_commit(g, a).unwrap());
+    assert!(
+        !alice
+            .mls
+            .has_pending_commit(g, a)
+            .expect("Alice holds the group")
+    );
 
     bob.mls
-        .group_join(bob.id.clone(), out.welcome.unwrap())
-        .unwrap();
+        .group_join(bob.id.clone(), out.welcome.expect("an Add makes a Welcome"))
+        .expect("Bob joins");
     assert_eq!(alice.export(&group), bob.export(&group));
 }
 
@@ -213,39 +247,51 @@ fn received_proposal_is_committed() {
     let proposal = bob
         .mls
         .propose_add(group.clone(), bob.id.clone(), kp)
-        .unwrap();
+        .expect("Bob proposes adding Carol");
     assert!(
         bob.mls
             .has_pending_proposals(group.clone(), bob.id.clone())
-            .unwrap()
+            .expect("Bob holds the group")
     );
 
-    let received = alice.receive(&group, &proposal).unwrap();
+    let received = alice
+        .receive(&group, &proposal)
+        .expect("Alice commits Bob's proposal");
     assert_eq!(received.kind, ReceivedKind::CommitOutput);
-    let out = received.commit.expect("a commit of the proposal");
+    let out = received
+        .commit
+        .expect("Alice commits the received proposal");
     assert!(
         alice
             .mls
             .has_pending_commit(group.clone(), alice.id.clone())
-            .unwrap()
+            .expect("Alice holds the group")
     );
     assert_eq!(
-        alice.receive(&group, &out.commit).unwrap().epoch,
+        alice
+            .receive(&group, &out.commit)
+            .expect("Alice applies her commit")
+            .epoch,
         Some(epoch(2))
     );
     assert_eq!(
-        bob.receive(&group, &out.commit).unwrap().epoch,
+        bob.receive(&group, &out.commit)
+            .expect("Bob processes Alice's commit")
+            .epoch,
         Some(epoch(2))
     );
     assert!(
         !bob.mls
             .has_pending_proposals(group.clone(), bob.id.clone())
-            .unwrap()
+            .expect("Bob holds the group")
     );
     carol
         .mls
-        .group_join(carol.id.clone(), out.welcome.unwrap())
-        .unwrap();
+        .group_join(
+            carol.id.clone(),
+            out.welcome.expect("an Add makes a Welcome"),
+        )
+        .expect("Carol joins");
     let secret = alice.export(&group);
     assert_eq!(bob.export(&group), secret);
     assert_eq!(carol.export(&group), secret);
@@ -261,22 +307,31 @@ fn removed_member_loses_its_state() {
     let out = alice
         .mls
         .remove(group.clone(), alice.id.clone(), bob.id.clone())
-        .unwrap();
+        .expect("Alice removes Bob");
     assert!(out.welcome.is_none());
     assert_eq!(
-        alice.receive(&group, &out.commit).unwrap().epoch,
+        alice
+            .receive(&group, &out.commit)
+            .expect("Alice applies her commit")
+            .epoch,
         Some(epoch(2))
     );
 
-    let removed = bob.receive(&group, &out.commit).unwrap();
+    let removed = bob
+        .receive(&group, &out.commit)
+        .expect("Bob processes his removal");
     assert_eq!(removed.kind, ReceivedKind::CommitProcessed);
     assert_eq!(removed.epoch, Some(vec![0xFF; 8]));
-    assert!(!bob.mls.group_exists(group.clone(), bob.id.clone()).unwrap());
+    assert!(
+        !bob.mls
+            .group_exists(group.clone(), bob.id.clone())
+            .expect("the IDs make a valid store key")
+    );
     assert_eq!(
         alice
             .mls
             .details(group, alice.id.clone())
-            .unwrap()
+            .expect("Alice holds the group")
             .members
             .len(),
         1
@@ -308,13 +363,23 @@ fn removing_a_non_member_is_refused() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn close_removes_everyone_else() {
     let (mut alice, mut bob, group) = alice_and_bob();
-    let out = alice.mls.close(group.clone(), alice.id.clone()).unwrap();
-    alice.receive(&group, &out.commit).unwrap();
+    let out = alice
+        .mls
+        .close(group.clone(), alice.id.clone())
+        .expect("Alice closes the group");
+    alice
+        .receive(&group, &out.commit)
+        .expect("Alice applies her commit");
     assert_eq!(
-        bob.receive(&group, &out.commit).unwrap().epoch,
+        bob.receive(&group, &out.commit)
+            .expect("Bob processes Alice's commit")
+            .epoch,
         Some(vec![0xFF; 8])
     );
-    let details = alice.mls.details(group, alice.id.clone()).unwrap();
+    let details = alice
+        .mls
+        .details(group, alice.id.clone())
+        .expect("Alice holds the group");
     assert_eq!(details.members.len(), 1);
     assert_eq!(details.members[0].client_id, alice.id);
 }
@@ -325,7 +390,10 @@ fn close_removes_everyone_else() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn details_list_members() {
     let (alice, bob, group) = alice_and_bob();
-    let details = bob.mls.details(group, bob.id.clone()).unwrap();
+    let details = bob
+        .mls
+        .details(group, bob.id.clone())
+        .expect("Bob holds the group");
     assert_eq!(details.epoch, epoch(1));
     assert_eq!(
         details.members,
@@ -350,10 +418,17 @@ fn details_list_members() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn identity_and_credential_encodings() {
     let alice = Client::new("alice");
-    let identity = alice.mls.store.identity(&alice.id).unwrap().unwrap();
+    let identity = alice
+        .mls
+        .store
+        .identity(&alice.id)
+        .expect("Alice's identity record decodes")
+        .expect("Alice's identity is stored");
     assert_eq!(
         alice.id,
-        suite(CIPHER_SUITE).unwrap().hash(&identity.public_key)
+        suite(CIPHER_SUITE)
+            .expect("the suite is supported")
+            .hash(&identity.public_key)
     );
     assert_eq!(alice.credential, b"\x00\x01\x05alice");
     assert!(matches!(
@@ -369,19 +444,25 @@ fn identity_and_credential_encodings() {
 fn group_and_epoch_are_read_from_messages() {
     let (mut alice, mut bob, group) = alice_and_bob();
     let ct = alice.send(&group, b"x");
-    assert_eq!(Polyfill::group_id_from_message(ct.clone()).unwrap(), group);
-    assert_eq!(Polyfill::group_epoch_from_message(ct).unwrap(), epoch(1));
-    let commit = alice
-        .mls
-        .remove(group.clone(), alice.id.clone(), bob.id.clone())
-        .unwrap()
-        .commit;
     assert_eq!(
-        Polyfill::group_id_from_message(commit.clone()).unwrap(),
+        Polyfill::group_id_from_message(ct.clone()).expect("a PrivateMessage names its group"),
         group
     );
     assert_eq!(
-        Polyfill::group_epoch_from_message(commit).unwrap(),
+        Polyfill::group_epoch_from_message(ct).expect("a PrivateMessage names its epoch"),
+        epoch(1)
+    );
+    let commit = alice
+        .mls
+        .remove(group.clone(), alice.id.clone(), bob.id.clone())
+        .expect("Alice removes Bob")
+        .commit;
+    assert_eq!(
+        Polyfill::group_id_from_message(commit.clone()).expect("the commit names its group"),
+        group
+    );
+    assert_eq!(
+        Polyfill::group_epoch_from_message(commit).expect("the commit names its epoch"),
         epoch(1)
     );
     assert!(matches!(
@@ -418,12 +499,19 @@ fn state_survives_a_restore() {
         ..bob
     };
     assert_eq!(
-        bob.receive(&group, &ct).unwrap().content.as_deref(),
+        bob.receive(&group, &ct)
+            .expect("the restored Bob decrypts Alice's message")
+            .content
+            .as_deref(),
         Some(&b"before"[..])
     );
     let ct = bob.send(&group, b"after");
     assert_eq!(
-        alice.receive(&group, &ct).unwrap().content.as_deref(),
+        alice
+            .receive(&group, &ct)
+            .expect("Alice decrypts the restored Bob's message")
+            .content
+            .as_deref(),
         Some(&b"after"[..])
     );
     assert_eq!(alice.export(&group), bob.export(&group));
@@ -437,13 +525,17 @@ fn state_survives_a_restore() {
 fn failed_operation_writes_nothing() {
     let (mut alice, mut bob, group) = alice_and_bob();
     let ct = alice.send(&group, b"once");
-    bob.receive(&group, &ct).unwrap();
+    bob.receive(&group, &ct)
+        .expect("Bob decrypts Alice's message");
     bob.mls.take_writes();
     assert!(matches!(bob.receive(&group, &ct), Err(Error::Protocol(_))));
     assert!(bob.mls.take_writes().is_empty());
     let ct = alice.send(&group, b"twice");
     assert_eq!(
-        bob.receive(&group, &ct).unwrap().content.as_deref(),
+        bob.receive(&group, &ct)
+            .expect("Bob decrypts Alice's next message")
+            .content
+            .as_deref(),
         Some(&b"twice"[..])
     );
 }
@@ -470,7 +562,7 @@ fn cleared_proposals_unblock_sending() {
     let kp = Client::new("carol").key_package();
     bob.mls
         .propose_add(group.clone(), bob.id.clone(), kp)
-        .unwrap();
+        .expect("Bob proposes adding Carol");
     assert!(matches!(
         bob.mls.send(group.clone(), bob.id.clone(), b"x".to_vec()),
         Err(Error::Protocol(_))
@@ -478,16 +570,20 @@ fn cleared_proposals_unblock_sending() {
     assert!(
         bob.mls
             .clear_pending_proposals(group.clone(), bob.id.clone())
-            .unwrap()
+            .expect("Bob holds the group")
     );
     assert!(
         !bob.mls
             .has_pending_proposals(group.clone(), bob.id.clone())
-            .unwrap()
+            .expect("Bob holds the group")
     );
     let ct = bob.send(&group, b"unblocked");
     assert_eq!(
-        alice.receive(&group, &ct).unwrap().content.as_deref(),
+        alice
+            .receive(&group, &ct)
+            .expect("Alice decrypts Bob's message")
+            .content
+            .as_deref(),
         Some(&b"unblocked"[..])
     );
 }
@@ -500,9 +596,14 @@ fn welcome_joins_once() {
     let mut bob = Client::new("bob");
     let kp = bob.key_package();
     let group = alice.create();
-    let out = alice.mls.add(group, alice.id.clone(), kp).unwrap();
-    let welcome = out.welcome.unwrap();
-    bob.mls.group_join(bob.id.clone(), welcome.clone()).unwrap();
+    let out = alice
+        .mls
+        .add(group, alice.id.clone(), kp)
+        .expect("Alice adds Bob");
+    let welcome = out.welcome.expect("an Add makes a Welcome");
+    bob.mls
+        .group_join(bob.id.clone(), welcome.clone())
+        .expect("Bob joins");
     assert!(matches!(
         bob.mls.group_join(bob.id.clone(), welcome),
         Err(Error::NoKeyPackage)
@@ -520,16 +621,26 @@ fn delete_state_and_delete_group() {
     alice
         .mls
         .delete_group(first.clone(), alice.id.clone())
-        .unwrap();
-    assert!(!alice.mls.group_exists(first, alice.id.clone()).unwrap());
+        .expect("Alice holds the first group");
+    assert!(
+        !alice
+            .mls
+            .group_exists(first, alice.id.clone())
+            .expect("the IDs make a valid store key")
+    );
     assert!(
         alice
             .mls
             .group_exists(second.clone(), alice.id.clone())
-            .unwrap()
+            .expect("the IDs make a valid store key")
     );
     alice.mls.delete_state();
-    assert!(!alice.mls.group_exists(second, alice.id.clone()).unwrap());
+    assert!(
+        !alice
+            .mls
+            .group_exists(second, alice.id.clone())
+            .expect("the IDs make a valid store key")
+    );
     assert!(matches!(
         alice
             .mls
@@ -580,9 +691,14 @@ fn a_welcome_for_a_held_group_is_refused() {
         .filter_map(|w| Some((w.key.clone(), w.value.as_ref()?.to_vec())))
         .collect();
     let group = alice.create();
-    let out = alice.mls.add(group.clone(), alice.id.clone(), kp).unwrap();
-    let welcome = out.welcome.expect("an add makes a Welcome");
-    bob.mls.group_join(bob.id.clone(), welcome.clone()).unwrap();
+    let out = alice
+        .mls
+        .add(group.clone(), alice.id.clone(), kp)
+        .expect("Alice adds Bob");
+    let welcome = out.welcome.expect("an Add makes a Welcome");
+    bob.mls
+        .group_join(bob.id.clone(), welcome.clone())
+        .expect("Bob joins");
     let _ = bob.mls.take_writes();
     for (key, value) in held {
         bob.mls.restore(key, value);
@@ -632,17 +748,18 @@ fn propose_remove_names_the_member() {
     let proposal = alice
         .mls
         .propose_remove(group.clone(), alice.id.clone(), bob.id.clone())
-        .unwrap();
+        .expect("Alice proposes removing Bob");
     assert!(
         alice
             .mls
             .has_pending_proposals(group.clone(), alice.id.clone())
-            .unwrap()
+            .expect("Alice holds the group")
     );
-    bob.receive(&group, &proposal).unwrap();
+    bob.receive(&group, &proposal)
+        .expect("Bob caches Alice's proposal");
     assert!(
         bob.mls
             .has_pending_proposals(group.clone(), bob.id.clone())
-            .unwrap()
+            .expect("Bob holds the group")
     );
 }

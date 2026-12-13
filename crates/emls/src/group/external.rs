@@ -3,7 +3,7 @@
 
 use super::{Group, NextEpoch, PskStore, advance, check_proposal_sender, psk_secret};
 use crate::messages::ProposalRef;
-use crate::registry::{LeafCheck, LeafOrigin};
+use crate::registry::{EpochSource, LeafCheck, LeafOrigin};
 use crate::vec_map::VecMap;
 use crate::{
     engine::{self, AppliedProposals, CommittedProposal, Committer},
@@ -99,10 +99,9 @@ pub(crate) fn check_received_tree(
         ops,
         now: env.now,
         cipher_suite: context.cipher_suite,
-        previous: None,
+        source: EpochSource::Received,
         extensions: &context.extensions,
         tree,
-        commit: None,
     })?;
     Ok(())
 }
@@ -876,10 +875,9 @@ impl PendingExternalJoin {
             ops,
             now: env.now,
             cipher_suite: old.cipher_suite,
-            previous: Some(&old.extensions),
             extensions: &self.applied.extensions,
             tree: path.tree(),
-            commit: Some(crate::registry::CommitCheck {
+            source: EpochSource::Commit(crate::registry::CommitCheck {
                 ops,
                 context: self.base.context(),
                 tree: self.base.tree(),

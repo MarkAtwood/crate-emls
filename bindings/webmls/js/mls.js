@@ -515,13 +515,28 @@ export function indexedDBBackend(name = "emls-webmls") {
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
+  // The open connection, kept while it works: a failed open is tried
+  // again by the next operation, and so is one the browser closed (its
+  // site data cleared or evicted) or that another script's upgrade or
+  // deletion asked to close.
   let db;
   const database = () => {
-    if (db === undefined) {
+    db ??= (async () => {
       const r = indexedDB.open(name, 1);
       r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-      db = request(r);
-    }
+      const connection = await request(r);
+      connection.onclose = () => {
+        db = undefined;
+      };
+      connection.onversionchange = () => {
+        connection.close();
+        db = undefined;
+      };
+      return connection;
+    })().catch((e) => {
+      db = undefined;
+      throw e;
+    });
     return db;
   };
   return {
@@ -537,7 +552,12 @@ export function indexedDBBackend(name = "emls-webmls") {
       );
     },
     async apply(writes) {
-      const tx = (await database()).transaction(STORE, "readwrite");
+      // Strict, not the browser's default (relaxed in Chrome, which
+      // reports a write complete before it reaches the disk): a write
+      // lost to a crash after its result was shown would roll the state
+      // back, and the page would reuse a ratchet's keys and nonces for a
+      // different message.
+      const tx = (await database()).transaction(STORE, "readwrite", { durability: "strict" });
       const store = tx.objectStore(STORE);
       for (const [key, value] of writes) {
         if (value === undefined) store.delete(key);

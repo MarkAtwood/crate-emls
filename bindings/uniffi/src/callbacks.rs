@@ -83,8 +83,10 @@ pub trait ChangeWriter: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`CallbackError::Failed`] if the write failed and nothing
-    /// was stored.
+    /// Returns [`CallbackError::AlreadyExists`] if `changes` asks to
+    /// [create](crate::ChangeSet::create) a group already stored, and
+    /// [`CallbackError::Failed`] (or [`CallbackError::Unavailable`]) if the
+    /// write failed; either way nothing was stored.
     fn write(
         &self,
         changes: crate::ChangeSet,
@@ -193,8 +195,8 @@ impl Signer for KeySigner {
 ///
 /// # Errors
 ///
-/// Returns [`EmlsError::SignerFailed`] if the signer fails, and the
-/// operation's errors.
+/// Returns [`EmlsError::SignerUnavailable`] or [`EmlsError::SignerFailed`]
+/// if the signer fails, and the operation's errors.
 pub(crate) fn drive<P: Resume>(
     step: Step<P, P::Output>,
     env: &Env<'_>,
@@ -211,8 +213,8 @@ pub(crate) fn drive<P: Resume>(
 ///
 /// # Errors
 ///
-/// Returns [`EmlsError::SignerFailed`] if a signer fails, and the
-/// operation's errors.
+/// Returns [`EmlsError::SignerUnavailable`] or [`EmlsError::SignerFailed`]
+/// if a signer fails, and the operation's errors.
 pub(crate) fn drive_rotating<P: Resume>(
     mut step: Step<P, P::Output>,
     env: &Env<'_>,

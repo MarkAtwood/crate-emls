@@ -13,7 +13,7 @@ use super::{
     check_sent_proposal, psk_secret, uncommitted_proposals,
 };
 use crate::messages::{KeyPackageRef, ProposalRef};
-use crate::registry::{CommitCheck, EpochCheck};
+use crate::registry::{CommitCheck, EpochCheck, EpochSource};
 use crate::registry::{LeafCheck, LeafOrigin};
 use crate::vec_map::VecMap;
 use crate::{
@@ -643,10 +643,9 @@ fn epoch_check(
         ops,
         now: env.now,
         cipher_suite: state.context().cipher_suite,
-        previous: Some(&state.context().extensions),
         extensions: &applied.extensions,
         tree: &applied.tree,
-        commit: Some(CommitCheck {
+        source: EpochSource::Commit(CommitCheck {
             ops,
             context: state.context(),
             tree: state.tree(),
@@ -1413,10 +1412,9 @@ impl Group {
             ops,
             now: env.now,
             cipher_suite: state.context().cipher_suite,
-            previous: Some(&state.context().extensions),
             extensions: &pending.applied.extensions,
             tree: &pending.applied.tree,
-            commit: Some(pending.commit_check(ops)),
+            source: EpochSource::Commit(pending.commit_check(ops)),
         })?;
         let mut private = self.private().clone();
         private.prune(&pending.applied.tree);
@@ -1792,10 +1790,9 @@ impl Resume for PendingCreate {
             ops,
             now: env.now,
             cipher_suite: self.cipher_suite,
-            previous: None,
+            source: EpochSource::Created,
             extensions: &self.extensions,
             tree: &tree,
-            commit: None,
         })?;
         let context = GroupContext {
             version: ProtocolVersion::MLS10,
@@ -2173,10 +2170,9 @@ impl PendingCommit {
             ops,
             now: env.now,
             cipher_suite: self.base.context().cipher_suite,
-            previous: Some(&self.base.context().extensions),
             extensions: &self.applied.extensions,
             tree: path.tree(),
-            commit: Some(self.commit_check(ops)),
+            source: EpochSource::Commit(self.commit_check(ops)),
         })?;
         let mut provisional = self.applied.next_context(self.base.context())?;
         provisional.tree_hash = path.tree_hash(ops)?;

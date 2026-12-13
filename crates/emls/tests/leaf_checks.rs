@@ -17,7 +17,7 @@ use emls::group::{CommitOptions, ExternalJoinParams, Group, JoinInput, LeafChang
 use emls::hub::HubGroup;
 use emls::messages::{Capabilities, Extensions, LeafNode, MlsMessageBody, Proposal, WireFormat};
 use emls::registry::Committer;
-use emls::registry::{EpochCheck, ExtensionHandler, LeafCheck, LeafOrigin, Registry};
+use emls::registry::{EpochCheck, EpochSource, ExtensionHandler, LeafCheck, LeafOrigin, Registry};
 use emls::state::Policy;
 use emls::step::{KeySigner, drive};
 use emls::tree::LeafIndex;
@@ -291,12 +291,16 @@ fn each_leaf_check_names_its_origin_and_time() {
 /// checked: its committer and how many proposals it applied.
 type SeenCommit = Option<(Committer, usize)>;
 
-/// Records what `validate_epoch` sees: how many epochs it checked, and
-/// the time and commit of the last.
+/// Records what `validate_epoch` sees: how many epochs it checked and how
+/// many of them were received as they are, and the time and commit of the
+/// last.
 #[derive(Debug)]
 struct EpochClock {
     /// The epochs checked since the last [`Self::take`].
     epochs: AtomicU32,
+    /// The epochs checked since the last [`Self::take`] whose source is
+    /// [`EpochSource::Received`].
+    received: AtomicU32,
     /// The `now` of the last epoch checked.
     last: AtomicU64,
     /// The committer of the last epoch checked: 0 for none, 1 for an
@@ -311,6 +315,7 @@ struct EpochClock {
 static EPOCH_CLOCK: LazyLock<Arc<EpochClock>> = LazyLock::new(|| {
     Arc::new(EpochClock {
         epochs: AtomicU32::new(0),
+        received: AtomicU32::new(0),
         last: AtomicU64::new(0),
         committer: AtomicU64::new(0),
         proposals: AtomicU64::new(0),
@@ -318,11 +323,12 @@ static EPOCH_CLOCK: LazyLock<Arc<EpochClock>> = LazyLock::new(|| {
 });
 
 impl EpochClock {
-    /// Returns and clears the number of epochs checked, with the time and
-    /// commit of the last.
-    fn take(&self) -> (u32, u64, SeenCommit) {
+    /// Returns and clears the number of epochs checked and of those
+    /// received, with the time and commit of the last.
+    fn take(&self) -> (u32, u32, u64, SeenCommit) {
         (
             self.epochs.swap(0, Ordering::Relaxed),
+            self.received.swap(0, Ordering::Relaxed),
             self.last.swap(0, Ordering::Relaxed),
             match self.committer.swap(0, Ordering::Relaxed) {
                 0 => None,
@@ -344,16 +350,20 @@ impl EpochClock {
 impl ExtensionHandler for EpochClock {
     fn validate_epoch(&self, epoch: &EpochCheck<'_>) -> emls::Result<()> {
         self.epochs.fetch_add(1, Ordering::Relaxed);
+        self.received.fetch_add(
+            u32::from(matches!(epoch.source, EpochSource::Received)),
+            Ordering::Relaxed,
+        );
         self.last.store(epoch.now, Ordering::Relaxed);
-        let (committer, proposals) = match epoch.commit {
-            None => (0, 0),
-            Some(c) => (
+        let (committer, proposals) = match epoch.source {
+            EpochSource::Commit(c) => (
                 match c.committer {
                     Committer::External => 1,
                     Committer::Member(l) => 2 + u64::from(l.0),
                 },
                 u64::try_from(c.proposals.len()).expect("a commit applies few proposals"),
             ),
+            _ => (0, 0),
         };
         self.committer.store(committer, Ordering::Relaxed);
         self.proposals.store(proposals, Ordering::Relaxed);
@@ -369,6 +379,8 @@ impl ExtensionHandler for EpochClock {
 /// it observes and the one its commit makes). An epoch a commit produces
 /// carries that commit's committer and proposals, for the committer and
 /// for every receiver; a created, joined or observed epoch carries none.
+/// Only an epoch joined or observed is received as it is: not a created
+/// one, nor one a commit makes, including an external joiner's.
 #[test]
 fn each_epoch_check_has_the_callers_time() {
     let mut registry = Registry::new();
@@ -388,7 +400,7 @@ fn each_epoch_check_has_the_callers_time() {
         "alice",
         Extensions::default(),
     );
-    assert_eq!(EPOCH_CLOCK.take(), (1, 2_001, None), "creating");
+    assert_eq!(EPOCH_CLOCK.take(), (1, 0, 2_001, None), "creating");
 
     // Alice adds Bob with a path; Bob joins.
     let (bob_kp, bob_sig) = key_package(&at(2_002), rng, "bob");
@@ -403,7 +415,7 @@ fn each_epoch_check_has_the_callers_time() {
     );
     assert_eq!(
         EPOCH_CLOCK.take(),
-        (1, 2_003, Some((alice_at, 1))),
+        (1, 0, 2_003, Some((alice_at, 1))),
         "a commit with a path"
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("a Welcome").body else {
@@ -421,7 +433,7 @@ fn each_epoch_check_has_the_callers_time() {
         &NoPsks,
     )
     .expect("Bob joins");
-    assert_eq!(EPOCH_CLOCK.take(), (1, 2_004, None), "a join by Welcome");
+    assert_eq!(EPOCH_CLOCK.take(), (1, 1, 2_004, None), "a join by Welcome");
     let mut bob = Member {
         group: joined.group,
         sig: bob_sig,
@@ -443,13 +455,13 @@ fn each_epoch_check_has_the_callers_time() {
     );
     assert_eq!(
         EPOCH_CLOCK.take(),
-        (1, 2_006, Some((alice_at, 1))),
+        (1, 0, 2_006, Some((alice_at, 1))),
         "a commit without a path"
     );
     deliver(&at(2_007), &mut bob, &m);
     assert_eq!(
         EPOCH_CLOCK.take(),
-        (1, 2_007, Some((alice_at, 1))),
+        (1, 0, 2_007, Some((alice_at, 1))),
         "a commit received"
     );
 
@@ -458,7 +470,7 @@ fn each_epoch_check_has_the_callers_time() {
     let gi = group_info(&at(2_008), &alice, true);
     let (mut hub, _) = HubGroup::from_group_info(&at(2_009), &gi, None, Policy::default())
         .expect("the hub follows");
-    assert_eq!(EPOCH_CLOCK.take(), (1, 2_009, None), "a hub observing");
+    assert_eq!(EPOCH_CLOCK.take(), (1, 1, 2_009, None), "a hub observing");
     let (dave_sig, dave_pub) = ops().signature_key_pair(rng).expect("a key pair");
     let step = Group::join_external(
         &at(2_010),
@@ -489,7 +501,7 @@ fn each_epoch_check_has_the_callers_time() {
     let joined = drive(step, &at(2_010), rng, &signer).expect("the join completes");
     assert_eq!(
         EPOCH_CLOCK.take(),
-        (2, 2_010, Some((Committer::External, 1))),
+        (2, 1, 2_010, Some((Committer::External, 1))),
         "an external commit made"
     );
     let staged = hub
@@ -497,14 +509,14 @@ fn each_epoch_check_has_the_callers_time() {
         .expect("the hub accepts the join");
     assert_eq!(
         EPOCH_CLOCK.take(),
-        (1, 2_011, Some((Committer::External, 1))),
+        (1, 0, 2_011, Some((Committer::External, 1))),
         "an external commit accepted"
     );
     let _ = hub.apply(staged).expect("applies");
     deliver(&at(2_012), &mut alice, &joined.message);
     assert_eq!(
         EPOCH_CLOCK.take(),
-        (1, 2_012, Some((Committer::External, 1))),
+        (1, 0, 2_012, Some((Committer::External, 1))),
         "an external commit received"
     );
 }

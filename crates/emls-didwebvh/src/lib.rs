@@ -73,9 +73,9 @@ use alloc::vec::Vec;
 use emls::Timestamp;
 use emls::error::Check;
 use emls::messages::{
-    Bytes, CipherSuite, Credential, CredentialType, ExtensionType, Extensions, LeafNode, Sender,
+    Bytes, CipherSuite, Credential, CredentialType, Extensions, LeafNode, Sender,
 };
-use emls::registry::{EpochCheck, ExtensionHandler, LeafCheck, Registry};
+use emls::registry::{EpochCheck, EpochSource, ExtensionHandler, LeafCheck, Registry};
 use emls::tree::PublicTree;
 use emls_codec::{Decode, DecodeError, Encode, EncodeError, Reader, Writer};
 use emls_extensions::multi::{MULTI, WEAK_MULTI};
@@ -522,26 +522,13 @@ impl Rules {
     }
 
     /// Checks that no external sender has a `did_webvh` credential, or a
-    /// multi-credential binding one.
-    ///
-    /// The list is walked by hand rather than decoded, since decoding a
-    /// credential of another add-on's type needs the registry, which a
-    /// handler does not see. Each credential's body after its type is
-    /// taken to be one vector, as every type RFC 9420 and the drafts
-    /// define is.
+    /// multi-credential binding one, walking the list with
+    /// [`external_senders`](emls::registry::external_senders).
     fn check_external_senders(&self, extensions: &Extensions) -> emls::Result<()> {
-        let Some(data) = extensions.get(ExtensionType::EXTERNAL_SENDERS) else {
-            return Ok(());
-        };
-        let mut outer = Reader::new(data);
-        let mut list = outer.vector()?;
-        outer.finish()?;
-        while !list.is_empty() {
-            let _signature_key = list.opaque()?;
-            let credential_type = CredentialType(u16::decode(&mut list)?);
-            let body = list.vector()?;
-            if credential_type == self.code_points.credential_type
-                || (is_multi(credential_type) && self.binds_did_webvh(body)?)
+        for sender in emls::registry::external_senders(extensions)? {
+            if sender.credential_type == self.code_points.credential_type
+                || (is_multi(sender.credential_type)
+                    && self.binds_did_webvh(Reader::new(sender.body))?)
             {
                 return Err(rule("a did_webvh credential in external_senders"));
             }
@@ -551,8 +538,8 @@ impl Rules {
 
     /// Returns whether the `bindings` of a `multi` or `weak-multi`
     /// credential, the contents of its body's one vector, bind a
-    /// `did_webvh` credential, walking them by hand as
-    /// [`Self::check_external_senders`] walks its list.
+    /// `did_webvh` credential, walking them by hand, since decoding a
+    /// credential of another add-on's type needs the registry.
     fn binds_did_webvh(&self, mut bindings: Reader<'_>) -> Result<bool, DecodeError> {
         while !bindings.is_empty() {
             let _cipher_suite = u16::decode(&mut bindings)?;
@@ -613,13 +600,17 @@ impl Rules {
                 "the group's app_components does not name did_webvh_heads",
             ));
         }
-        match epoch.previous {
-            Some(previous) => {
+        match &epoch.source {
+            EpochSource::Commit(commit) => {
                 let previous =
-                    DidWebvhHeads::from_extensions(previous, self.code_points)?.unwrap_or_default();
+                    DidWebvhHeads::from_extensions(&commit.context.extensions, self.code_points)?
+                        .unwrap_or_default();
                 check_commit(&by_scid, &previous, &record)
             }
-            None => check_join(&by_scid, &record),
+            EpochSource::Created | EpochSource::Received => check_join(&by_scid, &record),
+            // An epoch a later emls version adds may have a predecessor
+            // whose heads this would not check against.
+            _ => Err(rule("an epoch source this handler does not know")),
         }
     }
 }

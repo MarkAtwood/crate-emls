@@ -44,7 +44,7 @@ interface CredentialVerifier {                           // implement in Kotlin;
 }
 data class LeafCheck(origin: LeafOrigin, now: ULong)
 enum class LeafOrigin { KEY_PACKAGE, ADD, UPDATE, COMMIT, EXTERNAL_COMMIT, TREE, NEW_GROUP,
-                        EXTERNAL_SENDER, OTHER }
+                        EXTERNAL_SENDER, RECEIVED_EXTERNAL_SENDER, OTHER }
 
 class Group {
     fun groupId(): ByteArray; fun epoch(): ULong; fun cipherSuite(): UShort; fun ownLeaf(): UInt
@@ -92,8 +92,9 @@ sealed class CallbackException { Failed(reason), Unavailable(reason), AlreadyExi
 ```
 
 Records: `LeafParams` (suite, credential, signature key, capabilities,
-lifetime), `Credential` (`Basic`, `X509`), `Capabilities`, `Lifetime`,
-`GroupPolicy`, `CommitOptions` (adds by KeyPackage, removes by leaf, and
+lifetime), `Credential` (`Basic`, `X509`, and `Other`: only the type, of a
+type the bindings do not model, which a verifier should refuse unless it
+knows it), `Capabilities`, `Lifetime`, `GroupPolicy`, `CommitOptions` (adds by KeyPackage, removes by leaf, and
 defaults for everything but `wireFormat`; `welcomePerJoiner` makes one
 Welcome per added member), `CommitResult` (with `JoinerWelcome`s for
 those), `NewKeyPackage`
@@ -167,7 +168,8 @@ default, so that a group is never loaded without checks by omission.
   implemented in Kotlin. `verify` gets each credential with the leaf's
   signature key and a `LeafCheck` (why it is checked, and the operation's
   `now` to check validity periods against), including every credential
-  in the group's `external_senders` (origin `EXTERNAL_SENDER`);
+  in the group's `external_senders` (origin `EXTERNAL_SENDER` when it is
+  introduced, `RECEIVED_EXTERNAL_SENDER` in a group a client joins);
   `successor` gets a member's old and new credential. An `X509` credential reaches `verify` only after
   emls-x509's checks: canonical DER, and an end-entity key identical to
   the leaf's signature key. For `X509` credentials `successor` alone
@@ -178,10 +180,11 @@ default, so that a group is never loaded without checks by omission.
   the anchors (DER certificates, of which only the subject and key are
   used), with every certificate valid at `now` give or take
   `expiryGraceSecs` seconds (at most 30 days; more is refused), except for the leaves of a tree a client joins, whose
-  certificates may have expired since they were added, and for external
-  senders, which are checked the same way at a join as when they are
-  introduced: their certificates may expire without making the group
-  unjoinable. A credential may be
+  certificates may have expired since they were added, and for the
+  external senders of a group a client joins, likewise: a certificate
+  that expires does not make the group unjoinable, but a sender whose
+  certificate has already expired is refused when it is introduced. A
+  credential may be
   replaced only by one presenting the same identifiers (subject
   alternative names, or the subject without them). It checks signatures by
   Ed25519, Ed448 and ECDSA (P-256/SHA-256, P-384/SHA-384, P-521/SHA-512;
@@ -194,7 +197,7 @@ default, so that a group is never loaded without checks by omission.
   `CredentialVerifier`; `tests/kotlin/CredentialsTest.kt` has one built
   on the JDK's `CertPathValidator`, which handles time as the built-in
   rules do: a grace period, and no validity check on a joined tree's
-  leaves or on external senders.
+  leaves or a joined group's external senders.
 
   This verifier is deliberately small. What `x509()` accepts and refuses
   changes only to fix a defect, and such a change is called out in the
@@ -345,7 +348,8 @@ sources with this crate's `uniffi-bindgen` binary (they are not committed),
 compiles them with the tests using `kotlinc`, and runs them with JNA. It needs
 a JDK 17 or later (with `keytool`, which issues the test certificates),
 `curl`, `unzip` and `sha256sum`, and downloads, checking
-pinned SHA-256 sums:
+pinned SHA-256 sums, the tools below. The repository's `scripts/check.sh`
+runs it, and fails without `java` unless `EMLS_SKIP_KOTLIN=1` is set:
 
 | Tool | Version | SHA-256 |
 |---|---|---|

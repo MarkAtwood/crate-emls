@@ -102,7 +102,10 @@ and the browser may keep its bytes on disk.
 The backends are IndexedDB (`indexedDBBackend`, the default where
 `indexedDB` exists) and memory (`memoryBackend`, for tests); any object
 with `load()` and `apply(writes)` will do, and one with `version()` is
-reloaded only when another tab wrote (see `js/mls.d.ts`).
+reloaded only when another tab wrote (see `js/mls.d.ts`). The IndexedDB
+backend writes with `durability: "strict"`, so a write is on disk before
+its operation's result is shown; a backend of your own must not resolve
+`apply` sooner, or a crash can roll the state back to keys already used.
 
 The crate does not use emls-driver: its `Store` is asynchronous and
 per group, and over a synchronous mirror it would add a no-op executor

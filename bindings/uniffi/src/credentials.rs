@@ -11,9 +11,8 @@
 
 use crate::{CallbackError, Credential, EmlsError, registry, x509::AnchorVerifier};
 use emls::{
-    emls_codec::{Decode as _, Reader},
     error::Refusal,
-    messages::{CredentialType, ExtensionType, LeafNode},
+    messages::{CredentialType, LeafNode},
     registry::{
         EpochCheck, ExtensionHandler, LeafCheck as CoreLeafCheck, LeafOrigin as CoreLeafOrigin,
         Registry,
@@ -49,11 +48,15 @@ pub enum LeafOrigin {
     /// The creator's leaf in a group it creates.
     NewGroup,
     /// Not a leaf: a credential in the group's `external_senders`
-    /// extension, checked when the extension is introduced or changed and
-    /// when a client joins a group that has it. The two look the same, so
-    /// a verifier that refuses an expired certificate here makes a group
-    /// unjoinable once its sender's certificate expires.
+    /// extension as it is introduced, by the creator of a group or by a
+    /// commit that adds or changes the extension.
     ExternalSender,
+    /// Not a leaf: a credential in the `external_senders` extension of a
+    /// group a client joins, taken as it is. Like a [`Self::Tree`] leaf,
+    /// it was introduced earlier, possibly long before; a verifier that
+    /// refuses an expired certificate here makes the group unjoinable once
+    /// its sender's certificate expires.
+    ReceivedExternalSender,
     /// An origin a later emls release adds, which these bindings do not
     /// know yet.
     Other,
@@ -70,6 +73,7 @@ impl From<CoreLeafOrigin> for LeafOrigin {
             CoreLeafOrigin::Tree => Self::Tree,
             CoreLeafOrigin::NewGroup => Self::NewGroup,
             CoreLeafOrigin::ExternalSender => Self::ExternalSender,
+            CoreLeafOrigin::ReceivedExternalSender => Self::ReceivedExternalSender,
             _ => Self::Other,
         }
     }
@@ -125,7 +129,10 @@ pub trait CredentialVerifier: Send + Sync {
     /// leaf's signature public key, whose signatures the group will
     /// accept as this credential's. An `X509` credential has already
     /// passed emls-x509's checks: canonical DER, and an end-entity key
-    /// identical to `signature_key`.
+    /// identical to `signature_key`. An `Other` credential carries only
+    /// its type, so nothing in it can be authenticated: a verifier that
+    /// does not know the type should refuse it rather than accept by
+    /// default.
     ///
     /// # Errors
     ///
@@ -240,13 +247,14 @@ impl CredentialRules {
     /// key are used, not their validity or extensions), checking every
     /// certificate's validity period at the operation's time, widened by
     /// `expiry_grace_secs` seconds on both ends, except for the leaves of a
-    /// tree a client joins (see [`LeafOrigin::Tree`]) and for external
-    /// senders, which are checked the same way when a client joins as
-    /// when they are introduced, so that a group whose sender's
-    /// certificate has expired stays joinable. A credential may be
-    /// replaced only by one presenting the same identifiers (subject
-    /// alternative names, or the subject if it has none). Credentials of
-    /// any other type are refused, as members and as external senders.
+    /// tree a client joins (see [`LeafOrigin::Tree`]) and for the external
+    /// senders of a group a client joins (see
+    /// [`LeafOrigin::ReceivedExternalSender`]), so that a group whose
+    /// member's or sender's certificate has expired stays joinable. A
+    /// credential may be replaced only by one presenting the same
+    /// identifiers (subject alternative names, or the subject if it has
+    /// none). Credentials of any other type are refused, as members and as
+    /// external senders.
     ///
     /// The grace period is for agreement between members: a certificate
     /// that expires while a commit is in flight would otherwise be valid
@@ -255,18 +263,21 @@ impl CredentialRules {
     /// check.
     ///
     /// The chain is checked as RFC 5280 §6 would, within these limits:
-    /// signatures by Ed25519, Ed448, and ECDSA on P-256 with SHA-256,
-    /// P-384 with SHA-384 and P-521 with SHA-512 only (no RSA); names
-    /// compared octet for octet; CA certificates need basicConstraints
-    /// with cA set, and keyCertSign if they have keyUsage, and their path
-    /// length constraints hold, not counting self-issued certificates; an end entity with keyUsage needs
-    /// digitalSignature; a certificate with any critical extension other
-    /// than basicConstraints, keyUsage and subjectAltName is refused, as
-    /// is one with an extension twice, a certificate older than v3 with
-    /// extensions, and a v1 one with unique identifiers; a chain of more
-    /// than eight certificates is refused; revocation is not
-    /// checked. Applications that need more implement a
-    /// [`CredentialVerifier`].
+    ///
+    /// - Signatures by Ed25519, Ed448, and ECDSA on P-256 with SHA-256,
+    ///   P-384 with SHA-384 and P-521 with SHA-512 only (no RSA).
+    /// - Names are compared octet for octet.
+    /// - A CA certificate needs basicConstraints with cA set, and
+    ///   keyCertSign if it has keyUsage, and its path length constraint
+    ///   must hold, not counting self-issued certificates.
+    /// - An end entity with keyUsage needs digitalSignature.
+    /// - A certificate is refused if it has a critical extension other than
+    ///   basicConstraints, keyUsage and subjectAltName, an extension twice,
+    ///   extensions in a version older than v3, or unique identifiers in v1.
+    /// - A chain of more than eight certificates is refused.
+    /// - Revocation is not checked.
+    ///
+    /// Applications that need more implement a [`CredentialVerifier`].
     ///
     /// # Errors
     ///
@@ -290,12 +301,10 @@ impl CredentialRules {
     }
 }
 
-/// Calls `check` with the signature key and credential of every entry of
-/// the epoch's `external_senders` extension that is not `x509`, whose
-/// checks emls-x509's rules make. Like those rules, it checks the
-/// extension only when it is introduced or changed, and walks it by hand,
-/// since a handler cannot decode a credential of an add-on's type: each
-/// credential body is one vector, as for every type RFC 9420 defines.
+/// Calls `check` with the signature key and credential of each of the
+/// epoch's
+/// [`external_senders_to_check`](EpochCheck::external_senders_to_check)
+/// that is not `x509`, whose checks emls-x509's rules make.
 ///
 /// # Errors
 ///
@@ -306,39 +315,23 @@ fn check_other_external_senders(
     check: impl Fn(Vec<u8>, Credential, CoreLeafCheck<'_>) -> Result<(), Refusal>,
 ) -> emls::Result<()> {
     let refused = |r: Refusal| emls::Error::Check(emls::Check::AddOnRule(r));
-    let Some(data) = epoch.extensions.get(ExtensionType::EXTERNAL_SENDERS) else {
-        return Ok(());
-    };
-    if epoch
-        .previous
-        .and_then(|p| p.get(ExtensionType::EXTERNAL_SENDERS))
-        == Some(data)
-    {
-        return Ok(());
-    }
     let malformed = |_| refused("a malformed external_senders extension".into());
-    let mut outer = Reader::new(data);
-    let mut list = outer.vector().map_err(malformed)?;
-    outer.finish().map_err(malformed)?;
-    while !list.is_empty() {
-        let signature_key = list.opaque().map_err(malformed)?.to_vec();
-        let credential_type = CredentialType::decode(&mut list).map_err(malformed)?;
-        let body = list.opaque().map_err(malformed)?;
-        let credential = match credential_type {
+    for sender in epoch.external_senders_to_check().map_err(malformed)? {
+        let credential = match sender.credential_type {
             CredentialType::X509 => continue,
             CredentialType::BASIC => Credential::Basic {
-                identity: body.to_vec(),
+                identity: sender.body.to_vec(),
             },
             other => Credential::Other {
                 credential_type: other.0,
             },
         };
-        let leaf_check = CoreLeafCheck {
-            origin: CoreLeafOrigin::ExternalSender,
-            now: epoch.now,
-            extensions: Some(epoch.extensions),
-        };
-        check(signature_key, credential, leaf_check).map_err(refused)?;
+        check(
+            sender.signature_key.to_vec(),
+            credential,
+            epoch.external_sender_check(),
+        )
+        .map_err(refused)?;
     }
     Ok(())
 }

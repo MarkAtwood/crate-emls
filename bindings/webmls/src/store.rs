@@ -198,10 +198,8 @@ impl Store {
 
     /// Deletes every record: `MLS.deleteState()`.
     pub(crate) fn clear(&mut self) {
-        let keys: Vec<Bytes> = self.records.keys().cloned().collect();
-        for key in keys {
-            self.delete(&key);
-        }
+        // Every key starts with the empty prefix.
+        self.delete_range(&[]);
     }
 
     /// Returns the identity of `client`, if it has one.
@@ -410,13 +408,28 @@ mod tests {
             put: vec![(PartKey::Core, vec![2])],
             ..Changes::default()
         };
-        store.write_group(b"c", b"g", &short).unwrap();
-        store.write_group(b"c", b"gg", &long).unwrap();
-        let parts = store.group_parts(b"c", b"g").unwrap();
+        store
+            .write_group(b"c", b"g", &short)
+            .expect("group g is written");
+        store
+            .write_group(b"c", b"gg", &long)
+            .expect("group gg is written");
+        let parts = store.group_parts(b"c", b"g").expect("group g's parts read");
         assert_eq!(parts, vec![(PartKey::Core, &[1][..])]);
-        store.delete_group(b"c", b"g").unwrap();
-        assert!(store.group_parts(b"c", b"g").unwrap().is_empty());
-        assert_eq!(store.group_parts(b"c", b"gg").unwrap().len(), 1);
+        store.delete_group(b"c", b"g").expect("group g is deleted");
+        assert!(
+            store
+                .group_parts(b"c", b"g")
+                .expect("group g's parts read")
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .group_parts(b"c", b"gg")
+                .expect("group gg's parts read")
+                .len(),
+            1
+        );
     }
 
     /// A rollback restores every record a failed operation wrote or

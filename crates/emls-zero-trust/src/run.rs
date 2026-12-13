@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 use emls::error::Refusal;
 use emls::messages::{Bytes, Proposal, Sender};
-use emls::registry::{CommittedProposal, EpochCheck};
+use emls::registry::{CommittedProposal, EpochCheck, EpochSource};
 use emls::tree::LeafIndex;
 use emls_codec::{Decode, Encode};
 use emls_crypto::SuiteOps;
@@ -163,9 +163,14 @@ pub(crate) fn validate_epoch<L: Decode + Default + PartialEq, O>(
 ) -> Result<(), Refusal> {
     let list: L = decode_list(state)?;
     shape(&list, epoch.ops)?;
-    let (Some(commit), Some(previous)) = (&epoch.commit, epoch.previous) else {
-        return Ok(());
+    let commit = match &epoch.source {
+        EpochSource::Commit(commit) => commit,
+        EpochSource::Created | EpochSource::Received => return Ok(()),
+        // An epoch a later emls version adds may have a predecessor whose
+        // list this would not check the transition from.
+        _ => return Err("an epoch source this handler does not know".into()),
     };
+    let previous = &commit.context.extensions;
     let mut expected: L = decode_list(state_of(id, previous)?.as_deref())?;
     if state.is_none() && is_open(&expected) {
         return Err("a commit that removes the run list while runs are open".into());

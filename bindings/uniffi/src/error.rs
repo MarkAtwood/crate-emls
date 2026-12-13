@@ -8,6 +8,14 @@ use emls::{Check, Error};
 /// Whatever the variant, a failed operation changed nothing: the group is
 /// as it was, and the [`ChangeWriter`](crate::ChangeWriter) either was not
 /// called or its write failed.
+///
+/// The callbacks' errors, which every operation that signs or writes can
+/// return: [`Self::SignerUnavailable`] when the [`Signer`](crate::Signer)
+/// raises [`CallbackError::Unavailable`] (the operation may be retried
+/// later), [`Self::SignerFailed`] for any other signer failure,
+/// [`Self::AlreadyExists`] when the writer refuses to create a group
+/// already stored, and [`Self::StoreFailed`] for any other writer
+/// failure.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum EmlsError {
     /// Input broke a protocol rule (RFC 9420). `check` names the rule as

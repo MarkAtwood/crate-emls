@@ -238,7 +238,10 @@ credential type with `Registry::register_credential_handler`:
 - `validate_successor`: a leaf replacing another, by Update, commit
   path, or the path of an external commit that removes the old leaf
   (RFC 9420 §5.3.1, §12.4.3.2), with the new leaf’s `LeafCheck`;
-- `validate_epoch`: each settled epoch, with the previous one’s extensions.
+- `validate_epoch`: each settled epoch, with where it came from
+  (`EpochSource`): created, received as it is by a joiner or an
+  observing hub, or produced by a commit, with the commit and so the
+  previous epoch’s extensions.
 
 A `did_webvh` credential authenticates only its log's SCID. The DID's
 domain and path are the controller's claim: verification is offline,
@@ -446,6 +449,16 @@ to it (module docs; fuzz target `hub`). Consequences:
   GroupContextExtensions; members verify its signature with the listed key
   (`hub_proposal_signature_is_verified`). Who is listed is the group’s
   decision.
+- An `x509` external sender is validated when it is introduced, by the
+  group’s creator or by a commit that adds it to the list
+  (`LeafOrigin::ExternalSender`), and again by each client that joins
+  and hub that observes the group (`LeafOrigin::ReceivedExternalSender`);
+  it is not checked again while it stays listed. A verifier may accept
+  an expired certificate at a join, as the Kotlin bindings' built-in
+  rules do, so that a group stays joinable. So a sender whose
+  certificate expires, or whose key is retired or compromised, can still
+  sign proposals that members accept until a commit removes it from the
+  list: emls checks no revocation, and removing it is the group’s job.
 - A commit with a wrong confirmation tag passes a hub but not members; the
   hub moves to an epoch the members never reach. A hub given the
   committer’s GroupInfo catches it (`corruption.rs`

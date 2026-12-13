@@ -335,12 +335,21 @@ pub enum LeafOrigin {
     /// The creator's leaf in a group it creates.
     NewGroup,
     /// Not a leaf: a credential in the group's `external_senders`
-    /// extension (RFC 9420 §5.3.1 has the AS validate one "when an
-    /// external_senders extension is added to the group" or "updated").
-    /// The core does not check these credentials; a credential handler
-    /// that does, from [`ExtensionHandler::validate_epoch`], gives its own
-    /// checks this origin.
+    /// extension as it is introduced, by the creator of a group or by a
+    /// commit that adds or changes the extension (RFC 9420 §5.3.1 has the
+    /// AS validate one "when an external_senders extension is added to the
+    /// group" or "updated"). The core does not check these credentials; a
+    /// credential handler that does, from
+    /// [`ExtensionHandler::validate_epoch`], gives its own checks this
+    /// origin, or [`Self::ReceivedExternalSender`] for an epoch
+    /// [`EpochSource::Received`].
     ExternalSender,
+    /// Not a leaf: a credential in the `external_senders` extension of a
+    /// group whose state is received as it is, by a client joining it or a
+    /// hub observing it ([`EpochSource::Received`]). Like the leaves of a
+    /// [`Self::Tree`], the credential was introduced earlier, possibly
+    /// long before.
+    ReceivedExternalSender,
 }
 
 /// What a leaf is checked for, given to
@@ -368,8 +377,12 @@ pub struct LeafCheck<'a> {
     pub extensions: Option<&'a Extensions>,
 }
 
-/// An epoch for [`ExtensionHandler::validate_epoch`].
+/// An epoch for [`ExtensionHandler::validate_epoch`]. Only the core
+/// makes one, so fields can be added without breaking handlers; a
+/// handler's tests reach `validate_epoch` by driving a group (creating
+/// it, committing, joining) with the handler registered.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct EpochCheck<'a> {
     /// The group's cipher suite operations, from the caller's
     /// [`Env::crypto`](crate::Env::crypto), for a check that verifies a
@@ -378,10 +391,9 @@ pub struct EpochCheck<'a> {
     pub ops: &'a dyn SuiteOps,
     /// The group's cipher suite.
     pub cipher_suite: CipherSuite,
-    /// The previous epoch's group context extensions, when the epoch
-    /// comes from a commit the checker saw the group before; `None` when
-    /// the group is created, joined or observed.
-    pub previous: Option<&'a Extensions>,
+    /// Where the epoch comes from: the group's creation, a group state
+    /// received as it is, or a commit.
+    pub source: EpochSource<'a>,
     /// The epoch's group context extensions.
     pub extensions: &'a Extensions,
     /// The epoch's ratchet tree.
@@ -391,15 +403,134 @@ pub struct EpochCheck<'a> {
     /// in [`LeafCheck::now`], whose caution about members checking at
     /// different times applies here too.
     pub now: Timestamp,
-    /// The commit that produces the epoch, as the
-    /// [`CommitPolicy`] saw it: the previous epoch's context and tree,
-    /// the committer, and every proposal applied with its sender. `None`
-    /// when the group is created, joined or observed. With it, a handler
-    /// can check in one place that a change to group state was made by
-    /// someone the previous state allowed to make it, and that the new
-    /// state is valid: for example, that a commit adding a member and
-    /// granting it a role was made by a member whose old role let it.
-    pub commit: Option<CommitCheck<'a>>,
+}
+
+impl<'a> EpochCheck<'a> {
+    /// Returns the entries of the epoch's `external_senders` extension
+    /// that a credential handler checks: every entry, except, in an epoch a
+    /// commit produces, one the previous epoch's list already had, octet
+    /// for octet. That entry was checked when it was introduced, and
+    /// checking it again would let one sender whose certificate has since
+    /// expired block every change to the list. Check each with
+    /// [`Self::external_sender_check`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the decoding error if either epoch's extension is
+    /// malformed (see [`external_senders`]).
+    pub fn external_senders_to_check(
+        &self,
+    ) -> core::result::Result<Vec<RawExternalSender<'a>>, DecodeError> {
+        let mut kept = match &self.source {
+            EpochSource::Commit(commit) => external_senders(&commit.context.extensions)?,
+            _ => Vec::new(),
+        };
+        // Sorted for a binary search: a linear one per entry would be
+        // quadratic in a list the committer sizes.
+        kept.sort_unstable_by_key(|e| e.entry);
+        let mut senders = external_senders(self.extensions)?;
+        senders.retain(|e| kept.binary_search_by_key(&e.entry, |k| k.entry).is_err());
+        Ok(senders)
+    }
+
+    /// Returns the [`LeafCheck`] for a credential in the epoch's
+    /// `external_senders`: [`LeafOrigin::ReceivedExternalSender`] in an
+    /// epoch [`EpochSource::Received`], else
+    /// [`LeafOrigin::ExternalSender`], at the epoch's time and with its
+    /// extensions.
+    #[must_use]
+    pub fn external_sender_check(&self) -> LeafCheck<'a> {
+        LeafCheck {
+            origin: match self.source {
+                EpochSource::Received => LeafOrigin::ReceivedExternalSender,
+                EpochSource::Created | EpochSource::Commit(_) => LeafOrigin::ExternalSender,
+            },
+            now: self.now,
+            extensions: Some(self.extensions),
+        }
+    }
+}
+
+/// An entry of an `external_senders` extension, as [`external_senders`]
+/// walks it, without decoding its credential.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RawExternalSender<'a> {
+    /// The sender's signature public key.
+    pub signature_key: &'a [u8],
+    /// The credential's type.
+    pub credential_type: CredentialType,
+    /// The credential's encoding, its type then its body, for
+    /// [`Credential::decode`] where the type's parser is at hand.
+    pub credential: &'a [u8],
+    /// The contents of the credential's body, the one vector after its
+    /// type.
+    pub body: &'a [u8],
+    /// The whole entry's encoding, to tell entries apart.
+    entry: &'a [u8],
+}
+
+/// Walks the `external_senders` extension of `extensions`, if it has one,
+/// into its entries, without decoding their credentials: decoding one of
+/// an add-on's type needs the registry, which a handler does not see. Each
+/// credential's body after its type is taken to be one vector, as every
+/// type RFC 9420 and the drafts define is.
+///
+/// # Errors
+///
+/// Returns the decoding error if the extension is not one vector of such
+/// entries.
+pub fn external_senders(
+    extensions: &Extensions,
+) -> core::result::Result<Vec<RawExternalSender<'_>>, DecodeError> {
+    let Some(data) = extensions.get(ExtensionType::EXTERNAL_SENDERS) else {
+        return Ok(Vec::new());
+    };
+    let mut outer = Reader::new(data);
+    let mut list = outer.vector()?;
+    outer.finish()?;
+    let mut senders = Vec::new();
+    while !list.is_empty() {
+        let entry = list.rest();
+        let signature_key = list.opaque()?;
+        let credential = list.rest();
+        let credential_type = CredentialType::decode(&mut list)?;
+        let body = list.opaque()?;
+        let used = |start: &'_ [u8]| start.len() - list.remaining();
+        senders.push(RawExternalSender {
+            signature_key,
+            credential_type,
+            credential: &credential[..used(credential)],
+            body,
+            entry: &entry[..used(entry)],
+        });
+    }
+    Ok(senders)
+}
+
+/// Where an [`EpochCheck`]'s epoch comes from.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum EpochSource<'a> {
+    /// The group is being created. Its creator introduces every extension
+    /// it has.
+    Created,
+    /// The group's state is received as it is, in a Welcome or a
+    /// GroupInfo: by a client joining (by Welcome, or the epoch an
+    /// external commit joins from) or by a hub observing the group. That
+    /// state was checked when it was made, possibly long before, so a
+    /// handler checking validity periods may judge it as it judges
+    /// [`LeafOrigin::Tree`] leaves.
+    Received,
+    /// A commit produces the epoch, as the [`CommitPolicy`] saw it: the
+    /// previous epoch's context (whose extensions the epoch's replace) and
+    /// tree, the committer, and every proposal applied with its sender.
+    /// With it, a handler can check in one place that a change to group
+    /// state was made by someone the previous state allowed to make it,
+    /// and that the new state is valid: for example, that a commit adding
+    /// a member and granting it a role was made by a member whose old role
+    /// let it.
+    Commit(CommitCheck<'a>),
 }
 
 /// The application's rules about who may change the group, beyond RFC 9420
@@ -526,8 +657,10 @@ impl CommitPolicy for CommitPolicies {
     }
 }
 
-/// A proposal for [`CommitPolicy::check_proposal`].
+/// A proposal for [`CommitPolicy::check_proposal`]. Only the core
+/// makes one, so fields can be added without breaking policies.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct ProposalCheck<'a> {
     /// The group's cipher suite operations, from the caller's
     /// [`Env::crypto`](crate::Env::crypto), for a check that verifies a
@@ -545,8 +678,10 @@ pub struct ProposalCheck<'a> {
     pub proposal: &'a Proposal,
 }
 
-/// A commit for [`CommitPolicy::check_commit`].
+/// A commit for [`CommitPolicy::check_commit`]. Only the core
+/// makes one, so fields can be added without breaking policies.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct CommitCheck<'a> {
     /// The group's cipher suite operations, from the caller's
     /// [`Env::crypto`](crate::Env::crypto), for a check that verifies a
@@ -576,11 +711,10 @@ impl core::fmt::Debug for EpochCheck<'_> {
         f.debug_struct("EpochCheck")
             .field("ops", &self.ops.cipher_suite())
             .field("cipher_suite", &self.cipher_suite)
-            .field("previous", &self.previous)
+            .field("source", &self.source)
             .field("extensions", &self.extensions)
             .field("tree", &self.tree)
             .field("now", &self.now)
-            .field("commit", &self.commit)
             .finish()
     }
 }

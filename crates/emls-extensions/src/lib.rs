@@ -82,7 +82,9 @@ use emls::messages::{
     Bytes, Extension, ExtensionMessages, ExtensionType, Extensions, GroupContext, KeyPackage,
     LeafNode, ProposalType, Sender, WireFormat,
 };
-use emls::registry::{EpochCheck, ExtensionHandler, LeafCheck, ProposalHandler, Registry};
+use emls::registry::{
+    EpochCheck, EpochSource, ExtensionHandler, LeafCheck, ProposalHandler, Registry,
+};
 use emls::tree::PublicTree;
 use emls_codec::{Decode, DecodeError, Encode, EncodeError, Reader, Writer};
 
@@ -650,12 +652,18 @@ impl ExtensionHandler for DictionaryRules {
     /// GroupContext before the Commit", besides the resulting one, which
     /// [`validate_group`](ExtensionHandler::validate_group) checks.
     fn validate_epoch(&self, epoch: &EpochCheck<'_>) -> Result<()> {
-        if let (Some(commit), Some(previous)) = (&epoch.commit, epoch.previous) {
-            for (i, leaf) in epoch.tree.leaves() {
-                if commit.tree.leaf(i) != Some(leaf) {
-                    Self::check_leaf(leaf, Some(previous)).map_err(rule)?;
+        match &epoch.source {
+            EpochSource::Commit(commit) => {
+                for (i, leaf) in epoch.tree.leaves() {
+                    if commit.tree.leaf(i) != Some(leaf) {
+                        Self::check_leaf(leaf, Some(&commit.context.extensions)).map_err(rule)?;
+                    }
                 }
             }
+            EpochSource::Created | EpochSource::Received => {}
+            // An epoch a later emls version adds may have a predecessor
+            // whose context its leaves were not checked against.
+            _ => return Err(rule("an epoch source this handler does not know")),
         }
         let dictionary = AppDataDictionary::from_extensions(epoch.extensions)?.unwrap_or_default();
         self.0.components.iter().try_for_each(|(id, component)| {

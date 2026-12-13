@@ -126,7 +126,7 @@ class PkixVerifier(anchor: ByteArray, private val graceSecs: Long = 300) : Crede
         val until = chain.minOf { it.notAfter.time }
         if (from > until) throw CallbackException.Failed("a chain whose certificates are never valid together")
         val at = when (check.origin) {
-            LeafOrigin.TREE, LeafOrigin.EXTERNAL_SENDER -> from
+            LeafOrigin.TREE, LeafOrigin.RECEIVED_EXTERNAL_SENDER -> from
             else -> {
                 val now = check.now.toLong() * 1000
                 val grace = graceSecs * 1000
@@ -174,7 +174,7 @@ fun x509Group(rules: CredentialRules, alice: X509Member, bob: X509Member): Pair<
     group.merge(add.staged, aliceStore)
     val bobGroup = joinGroup(NOW, add.welcome!!, kp.keyPackage, kp.`private`, null, defaultPolicy(), rules, bobStore).group
     val hello = group.sendApplication(NOW, "hello".toByteArray(), ByteArray(0), null, alice.signer, aliceStore)
-    check(applicationData(bobGroup.process(NOW, hello.message, bobStore)) == "hello", "Bob reads Alice in an X.509 group")
+    ok(applicationData(bobGroup.process(NOW, hello.message, bobStore)) == "hello", "Bob reads Alice in an X.509 group")
     bobGroup.close()
     return Pair(group, aliceStore)
 }
@@ -189,34 +189,32 @@ fun credentialTests() {
             // The built-in X.509 rules, trusting the CA.
             val builtIn = CredentialRules.x509(listOf(ca.certificate), 300UL)
             val (group, _) = x509Group(builtIn, alice, bob)
-            check(group.members().size == 2, "the built-in X.509 rules admit members certified by the anchor")
+            ok(group.members().size == 2, "the built-in X.509 rules admit members certified by the anchor")
             group.close()
-            check(
+            ok(
                 refusal { createKeyPackage(NOW, eve.leaf(), builtIn, eve.signer) }.contains("trust anchor"),
                 "the built-in rules refuse a certificate from another CA of the same name",
             )
             val basic = KeySigner.generate(SUITE)
-            check(
+            ok(
                 refusal { createKeyPackage(NOW, leaf("mallory", basic.signatureKey()), builtIn, basic) }.contains("not x509"),
                 "the built-in rules refuse a basic credential",
             )
-            check(
+            ok(
                 refusal { createKeyPackage(NOW + 365UL * 86_400UL, alice.leaf(NOW + 365UL * 86_400UL), builtIn, alice.signer) }.contains("validity"),
                 "the built-in rules refuse an expired certificate",
             )
-            try {
+            val malformed = throws<EmlsException.InvalidArgument>("a malformed trust anchor is an invalid argument") {
                 CredentialRules.x509(listOf(ByteArray(3)), 0UL)
-                throw AssertionError("a malformed anchor must be refused")
-            } catch (e: EmlsException.InvalidArgument) {
-                check(true, "a malformed trust anchor is an invalid argument")
             }
+            ok(malformed.reason.contains("trust anchor 0 is malformed"), "the invalid argument names the anchor")
 
             // A verifier in Kotlin, with the JDK's PKIX validator.
             val pkix = PkixVerifier(ca.certificate)
             val kotlinRules = CredentialRules.withVerifier(pkix)
             val (pkixGroup, aliceStore) = x509Group(kotlinRules, alice, bob)
             for (origin in listOf(LeafOrigin.NEW_GROUP, LeafOrigin.KEY_PACKAGE, LeafOrigin.ADD, LeafOrigin.TREE)) {
-                check(origin in pkix.origins, "the Kotlin verifier was asked about a credential of origin $origin")
+                ok(origin in pkix.origins, "the Kotlin verifier was asked about a credential of origin $origin")
             }
 
             // Eve's KeyPackage, made without checks, is refused when Alice
@@ -228,16 +226,17 @@ fun credentialTests() {
             val reason = refusal {
                 pkixGroup.commit(NOW, CommitOptions(add = listOf(eveKp.keyPackage), wireFormat = WireFormat.PUBLIC_MESSAGE), alice.signer, aliceStore)
             }
-            check(reason.contains("CertPathValidatorException"), "the exception the Kotlin verifier threw is the refusal's detail")
-            check(pkixGroup.epoch() == epoch && aliceStore.events.size == writes, "the refused commit left the group and store unchanged")
+            ok(reason.contains("CertPathValidatorException"), "the exception the Kotlin verifier threw is the refusal's detail")
+            ok(pkixGroup.epoch() == epoch && aliceStore.events.size == writes, "the refused commit left the group and store unchanged")
 
             // The Kotlin verifier's grace period: Alice's certificate is
             // accepted a little after it expires, and refused later.
             val aliceUntil = (CertificateFactory.getInstance("X.509")
                 .generateCertificate(alice.certificate.inputStream()) as X509Certificate).notAfter.time.toULong() / 1000UL
+            // A refusal here throws, failing the test.
             createKeyPackage(aliceUntil + 100UL, alice.leaf(aliceUntil + 100UL), kotlinRules, alice.signer)
-            check(true, "the Kotlin verifier accepts a certificate within its grace period")
-            check(
+            println("ok: the Kotlin verifier accepts a certificate within its grace period")
+            ok(
                 refusal { createKeyPackage(aliceUntil + 1_000UL, alice.leaf(aliceUntil + 1_000UL), kotlinRules, alice.signer) }
                     .contains("validity period"),
                 "the Kotlin verifier refuses a certificate past its grace period",
@@ -256,7 +255,7 @@ fun credentialTests() {
                 aliceStore,
             )
             val carolGroup = joinGroup(later, addCarol.welcome!!, carolKp.keyPackage, carolKp.`private`, null, defaultPolicy(), kotlinRules, MemoryStore()).group
-            check(carolGroup.members().size == 3, "the Kotlin verifier lets Carol join a tree of expired certificates")
+            ok(carolGroup.members().size == 3, "the Kotlin verifier lets Carol join a tree of expired certificates")
             carolGroup.close()
             pkixGroup.close()
         }

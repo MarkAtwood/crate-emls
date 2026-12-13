@@ -278,14 +278,13 @@ impl AnchorVerifier {
         {
             return Ok(true);
         }
-        // ponytail: an external sender's validity is not checked, so
-        // that a group whose sender's certificate has expired stays
-        // joinable: emls-x509 checks the senders, with this origin,
-        // both when a commit introduces them and when a client joins,
-        // and cannot tell the two apart. The ceiling: an expired
-        // sender certificate is accepted when a member commits it. The
-        // upgrade path is a core origin for senders taken as they are.
-        if !matches!(check.origin, LeafOrigin::Tree | LeafOrigin::ExternalSender) {
+        // What a client joining takes as it is, a tree's leaves and the
+        // group's external senders, may have expired since it was
+        // introduced; refusing it would make the group unjoinable.
+        if !matches!(
+            check.origin,
+            LeafOrigin::Tree | LeafOrigin::ReceivedExternalSender
+        ) {
             self.check_validity(certificate, check.now)?;
         }
         // The intermediate certificates below this one that a path length

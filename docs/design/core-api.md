@@ -277,7 +277,7 @@ is attached by registering handlers in a `Registry`:
   GroupContextExtensions change (`validate_change`), and each settled
   epoch once (`validate_epoch`): on creation, join and observation, and
   after a commit's proposals and UpdatePath, with the previous epoch's
-  extensions and the commit itself (`EpochCheck::commit`: committer,
+  extensions and the commit itself (`EpochSource::Commit`: committer,
   proposals, old tree) for rules about how a group may change, at the caller's
   `Env::now` (`EpochCheck::now`). It also checks each replaced
   leaf against its successor (`validate_successor`, RFC 9420 §5.3.1; on

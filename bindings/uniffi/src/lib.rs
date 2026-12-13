@@ -135,8 +135,10 @@ pub fn default_policy() -> GroupPolicy {
 /// # Errors
 ///
 /// Returns [`EmlsError::UnsupportedCipherSuite`],
-/// [`EmlsError::SignerFailed`] if the signer fails or its signatures do not
-/// verify with `params.signature_key`, and [`EmlsError::Check`]
+/// [`EmlsError::SignerUnavailable`] if the signer cannot sign now (the
+/// operation may be retried), [`EmlsError::SignerFailed`] if it fails
+/// otherwise or its signatures do not verify with `params.signature_key`,
+/// and [`EmlsError::Check`]
 /// (`AddOnRule`) if `rules` refuse the credential.
 #[uniffi::export]
 pub fn create_key_package(
@@ -178,9 +180,10 @@ pub fn create_key_package(
 /// # Errors
 ///
 /// Returns [`EmlsError::UnsupportedCipherSuite`],
-/// [`EmlsError::SignerFailed`] or [`EmlsError::StoreFailed`] if a callback
-/// fails, and [`EmlsError::Check`] (`AddOnRule`) if `rules` refuse the
-/// creator's credential.
+/// [`EmlsError::AlreadyExists`] if a group is already stored under
+/// `group_id`, the other callbacks' errors (see [`EmlsError`]), and
+/// [`EmlsError::Check`] (`AddOnRule`) if `rules` refuse the creator's
+/// credential.
 #[uniffi::export]
 pub fn create_group(
     now: u64,
@@ -258,7 +261,9 @@ pub struct Joined {
 /// Returns [`EmlsError::Check`] for a Welcome that fails a check
 /// (`WelcomeNotForUs` if it is for another KeyPackage, `AddOnRule` if
 /// `rules` refuse a member's credential), [`EmlsError::Decode`] for
-/// malformed input, and [`EmlsError::StoreFailed`].
+/// malformed input, [`EmlsError::AlreadyExists`] if the group is already
+/// stored (a Welcome replayed, or reusing the ID of a group the member is
+/// in), and [`EmlsError::StoreFailed`].
 #[uniffi::export]
 #[expect(
     clippy::too_many_arguments,
@@ -345,7 +350,7 @@ pub struct ExternalJoinParams {
 /// Returns [`EmlsError::Check`] for a GroupInfo that fails a check
 /// (`NoExternalPub` if it does not allow external joins, `AddOnRule` if
 /// `rules` refuse a credential), [`EmlsError::Decode`] for malformed
-/// input, and [`EmlsError::SignerFailed`].
+/// input, and the callbacks' errors (see [`EmlsError`]).
 #[uniffi::export]
 pub fn join_group_external(
     now: u64,

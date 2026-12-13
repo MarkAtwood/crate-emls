@@ -9,7 +9,9 @@
 //! decrypts the path and runs the key schedule.
 
 use crate::messages::ProposalRef;
-use crate::registry::{CommitCheck, EpochCheck, ProposalCheck, ProposalHandler, Registry};
+use crate::registry::{
+    CommitCheck, EpochCheck, EpochSource, ProposalCheck, ProposalHandler, Registry,
+};
 use crate::registry::{LeafCheck, LeafOrigin};
 use crate::{
     env::Env,
@@ -1014,10 +1016,9 @@ pub fn process_commit_public(
         ops,
         now: env.now,
         cipher_suite: context.cipher_suite,
-        previous: Some(&context.extensions),
         extensions: &applied.extensions,
         tree: &tree,
-        commit: Some(CommitCheck {
+        source: EpochSource::Commit(CommitCheck {
             ops,
             context: state.context(),
             tree: state.tree(),

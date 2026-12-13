@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -17,16 +17,16 @@ categories = ["cryptography", "network-programming", "no-std"]
 exclude = ["tests/", "examples/", "proptest-regressions/"]
 
 [workspace.dependencies]
-emls-codec = { path = "crates/emls-codec", version = "0.1.0" }
+emls-codec = { path = "crates/emls-codec", version = "0.2.0" }
 # The derive and emls-codec define the wire form of derived types together
 # and release in lockstep: the exact pin keeps a codec from resolving to a
 # derive release other than its own.
-emls-codec-derive = { path = "crates/emls-codec-derive", version = "=0.1.0" }
-emls-crypto = { path = "crates/emls-crypto", version = "0.1.0" }
-emls = { path = "crates/emls", version = "0.1.0" }
-emls-extensions = { path = "crates/emls-extensions", version = "0.1.0" }
-emls-didwebvh = { path = "crates/emls-didwebvh", version = "0.1.0" }
-emls-crypto-rustcrypto = { path = "crates/emls-crypto-rustcrypto", version = "0.1.0" }
+emls-codec-derive = { path = "crates/emls-codec-derive", version = "=0.2.0" }
+emls-crypto = { path = "crates/emls-crypto", version = "0.2.0" }
+emls = { path = "crates/emls", version = "0.2.0" }
+emls-extensions = { path = "crates/emls-extensions", version = "0.2.0" }
+emls-didwebvh = { path = "crates/emls-didwebvh", version = "0.2.0" }
+emls-crypto-rustcrypto = { path = "crates/emls-crypto-rustcrypto", version = "0.2.0" }
 # Not published: a dev-dependency only.
 emls-test-vectors = { path = "crates/emls-test-vectors" }
 

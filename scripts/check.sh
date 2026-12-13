@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Quality gate for emls: formatting, lints, tests, the examples, the
 # MSRV build, formatting and lints of the bench, fuzz, uniffi and webmls
-# workspaces, the bindings' and the fuzz crate's tests, packaging,
+# workspaces, the bindings' and the fuzz crate's tests (the Kotlin
+# binding's on the JVM too), packaging,
 # the no_std and WebAssembly builds, the core's tests in WebAssembly,
 # and dependency policy. Run from anywhere; exits non-zero on the first failure.
 set -euo pipefail
@@ -48,14 +49,25 @@ done
 # The binding's behaviour, which a change in emls can alter while it
 # still compiles; and the binding without its default `pq`.
 cargo test --quiet --manifest-path bindings/uniffi/Cargo.toml
-# The WebMLS polyfill natively, and its lints for the browser target it
-# ships for. ponytail: its tests under wasm and its JavaScript tests need
-# wasm-bindgen's runner and CLI at the pinned version, and Node; they are
-# `cargo test --target wasm32-unknown-unknown` and `npm test` in
-# bindings/webmls (README.md). Upgrade: install the pinned tools here as
-# wasmtime is installed below.
+# The Kotlin binding as Kotlin code calls it: the generated bindings and
+# tests/kotlin on the JVM. The script fetches its own pinned Kotlin
+# compiler and JNA; it needs a JDK. Without java, the run fails unless
+# EMLS_SKIP_KOTLIN=1 says to go without it.
+if command -v java >/dev/null; then
+  ./bindings/uniffi/run-kotlin-test.sh >/dev/null
+elif [ "${EMLS_SKIP_KOTLIN:-}" = 1 ]; then
+  echo "check.sh: java not installed; skipping the Kotlin tests (EMLS_SKIP_KOTLIN=1)" >&2
+else
+  echo "check.sh: java (a JDK 17 or later) not installed, or set EMLS_SKIP_KOTLIN=1" >&2
+  exit 1
+fi
+# The WebMLS polyfill natively; its lints for the browser target it ships
+# for come below, once that target is installed. ponytail: its tests
+# under wasm and its JavaScript tests need wasm-bindgen's runner and CLI
+# at the pinned version, and Node; they are `cargo test --target
+# wasm32-unknown-unknown` and `npm test` in bindings/webmls (README.md).
+# Upgrade: install the pinned tools here as wasmtime is installed below.
 cargo test --quiet --manifest-path bindings/webmls/Cargo.toml
-cargo clippy --quiet --manifest-path bindings/webmls/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
 # The fuzz crate's tests: the group target's model on its seeds and on
 # random programs, and the other targets' seeds, which a change in emls
 # can make fail or go stale. Release, as the model is slow in debug.
@@ -85,15 +97,21 @@ for c in ml-dsa aes ghash; do
     | grep -q "$c feature \"zeroize\"" \
     || { echo "check.sh: $c is built without its zeroize feature" >&2; exit 1; }
 done
+# The targets below, before their first use.
+for t in "$NO_STD_TARGET" "$WASM_TARGET" "$WASM_TEST_TARGET"; do
+  rustup target list --installed | grep -qx "$t" || rustup target add "$t"
+done
 for c in "${NO_STD_CRATES[@]}"; do
   cargo build --quiet -p "$c" --target "$NO_STD_TARGET"
 done
 cargo build --quiet -p emls-crypto-rustcrypto --no-default-features --target "$NO_STD_TARGET"
 
-for t in "$WASM_TARGET" "$WASM_TEST_TARGET"; do
-  rustup target list --installed | grep -qx "$t" || rustup target add "$t"
-done
-command -v wasmtime >/dev/null || cargo install --locked wasmtime-cli
+# Pinned, so a fresh host runs the core's wasm tests under the runtime
+# this gate was last checked with; an installed wasmtime is used as it is.
+command -v wasmtime >/dev/null || cargo install --locked wasmtime-cli --version 51.0.1
+# The WebMLS polyfill's lints, for the browser target it ships for, with
+# its tests, some of which exist only there.
+cargo clippy --quiet --manifest-path bindings/webmls/Cargo.toml --target "$WASM_TARGET" --all-targets -- -D warnings
 for c in "${NO_STD_CRATES[@]}"; do
   cargo build --quiet -p "$c" --target "$WASM_TARGET"
   # Randomness is the caller's (emls_crypto::RandomSource): nothing may

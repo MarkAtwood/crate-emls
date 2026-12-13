@@ -212,14 +212,14 @@ impl Client {
                 self.signer(),
                 self.writer(),
             )
-            .expect("sends")
+            .expect("the client sends in its group")
     }
 
     /// Processes a message.
     fn process(&self, group: &Group, message: &[u8]) -> Received {
         group
             .process(NOW, message.to_vec(), self.writer())
-            .expect("processes")
+            .expect("the client processes the message")
     }
 }
 
@@ -249,9 +249,9 @@ fn alice_and_bob(alice: &Client, bob: &Client) -> (Arc<Group>, Arc<Group>) {
         alice.signer(),
         alice.writer(),
     )
-    .expect("creates");
+    .expect("Alice creates her group");
     let kp = create_key_package(NOW, bob.leaf(), CredentialRules::unverified(), bob.signer())
-        .expect("creates a KeyPackage");
+        .expect("Bob's KeyPackage is created");
     let commit = alice_group
         .commit(
             NOW,
@@ -262,7 +262,7 @@ fn alice_and_bob(alice: &Client, bob: &Client) -> (Arc<Group>, Arc<Group>) {
             alice.signer(),
             alice.writer(),
         )
-        .expect("commits");
+        .expect("Alice commits Bob's Add");
     assert_eq!(
         alice.store.last_event(),
         GroupEvent::CommitStaged {
@@ -273,10 +273,10 @@ fn alice_and_bob(alice: &Client, bob: &Client) -> (Arc<Group>, Arc<Group>) {
     );
     alice_group
         .merge(commit.staged, alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     let welcome = commit.welcome.expect("an Add makes a Welcome");
     assert_eq!(
-        welcome_key_package_refs(welcome.clone()).expect("decodes"),
+        welcome_key_package_refs(welcome.clone()).expect("the Welcome decodes"),
         vec![kp.reference.clone()]
     );
     let joined = join_group(
@@ -289,7 +289,7 @@ fn alice_and_bob(alice: &Client, bob: &Client) -> (Arc<Group>, Arc<Group>) {
         CredentialRules::unverified(),
         bob.writer(),
     )
-    .expect("joins");
+    .expect("Bob joins");
     assert_eq!(joined.consumed_key_package, Some(kp.reference));
     (alice_group, joined.group)
 }
@@ -343,14 +343,14 @@ fn members_exchange_messages_commit_and_reload_from_stored_parts() {
     bob.assert_stored(&bob_group);
 
     // Bob restarts: the group comes back from what the writer stored.
-    let bob_group =
-        load_group(bob.store.parts(b"group"), CredentialRules::unverified()).expect("loads");
+    let bob_group = load_group(bob.store.parts(b"group"), CredentialRules::unverified())
+        .expect("Bob's stored group loads");
     let update = bob_group
         .commit(NOW, options(), bob.signer(), bob.writer())
-        .expect("commits an update");
+        .expect("Bob commits an update");
     bob_group
         .merge(update.staged, bob.writer())
-        .expect("merges");
+        .expect("Bob merges his update");
     assert!(matches!(
         alice.process(&alice_group, &update.commit),
         Received::Commit { epoch: 2, ref uncommitted, .. } if uncommitted.is_empty()
@@ -385,7 +385,7 @@ fn a_failed_write_leaves_the_group_unchanged() {
     let alice = Client::new("alice");
     let bob = Client::new("bob");
     let (alice_group, bob_group) = alice_and_bob(&alice, &bob);
-    let before = alice_group.parts().expect("encodes");
+    let before = alice_group.parts().expect("Alice's group encodes");
 
     alice.store.set_failing(true);
     let failed = alice_group.send_application(
@@ -397,10 +397,10 @@ fn a_failed_write_leaves_the_group_unchanged() {
         alice.writer(),
     );
     assert!(matches!(failed, Err(EmlsError::StoreFailed { reason }) if reason == "disk full"));
-    assert_eq!(alice_group.parts().expect("encodes"), before);
+    assert_eq!(alice_group.parts().expect("Alice's group encodes"), before);
     let failed = alice_group.commit(NOW, options(), alice.signer(), alice.writer());
     assert!(matches!(failed, Err(EmlsError::StoreFailed { .. })));
-    assert_eq!(alice_group.parts().expect("encodes"), before);
+    assert_eq!(alice_group.parts().expect("Alice's group encodes"), before);
 
     alice.store.set_failing(false);
     let sent = alice.send(&alice_group, b"kept");
@@ -431,18 +431,18 @@ fn a_failed_or_wrong_signer_is_reported_as_a_signer_error() {
     assert!(
         matches!(failed, Err(EmlsError::SignerFailed { reason }) if reason == "key unavailable")
     );
-    let before = alice_group.parts().expect("encodes");
+    let before = alice_group.parts().expect("Alice's group encodes");
     let unavailable = Arc::new(BrokenSigner { transient: true });
     let failed = alice_group.commit(NOW, options(), unavailable, alice.writer());
     assert!(
         matches!(failed, Err(EmlsError::SignerUnavailable { ref reason }) if reason == "key unavailable"),
         "{failed:?}"
     );
-    assert_eq!(alice_group.parts().expect("encodes"), before);
+    assert_eq!(alice_group.parts().expect("Alice's group encodes"), before);
 
     // A signer holding another key than Alice's leaf names.
-    let other = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("generates");
-    let before = alice_group.parts().expect("encodes");
+    let other = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("the suite is supported");
+    let before = alice_group.parts().expect("Alice's group encodes");
     let failed = alice_group.send_application(
         NOW,
         b"x".to_vec(),
@@ -460,7 +460,7 @@ fn a_failed_or_wrong_signer_is_reported_as_a_signer_error() {
         matches!(failed, Err(EmlsError::SignerFailed { .. })),
         "{failed:?}"
     );
-    assert_eq!(alice_group.parts().expect("encodes"), before);
+    assert_eq!(alice_group.parts().expect("Alice's group encodes"), before);
 }
 
 /// Sends `data` from `group` with `signer` and Alice's writer.
@@ -497,13 +497,13 @@ fn each_joiner_gets_its_own_welcome() {
         alice.signer(),
         alice.writer(),
     )
-    .expect("creates");
+    .expect("Alice creates her group");
     let joiners = [Client::new("bob"), Client::new("carol")];
     let kps: Vec<_> = joiners
         .iter()
         .map(|c| {
             create_key_package(NOW, c.leaf(), CredentialRules::unverified(), c.signer())
-                .expect("creates a KeyPackage")
+                .expect("the joiner's KeyPackage is created")
         })
         .collect();
     let commit = alice_group
@@ -517,7 +517,7 @@ fn each_joiner_gets_its_own_welcome() {
             alice.signer(),
             alice.writer(),
         )
-        .expect("commits");
+        .expect("Alice commits both Adds");
     assert_eq!(commit.welcome, None);
     assert_eq!(
         alice.store.last_event(),
@@ -529,7 +529,7 @@ fn each_joiner_gets_its_own_welcome() {
     );
     alice_group
         .merge(commit.staged, alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     assert_eq!(commit.joiner_welcomes.len(), 2);
     for (((entry, kp), client), leaf) in commit
         .joiner_welcomes
@@ -541,7 +541,7 @@ fn each_joiner_gets_its_own_welcome() {
         assert_eq!(entry.leaf, leaf);
         assert_eq!(entry.key_package_ref, kp.reference);
         assert_eq!(
-            welcome_key_package_refs(entry.welcome.clone()).expect("decodes"),
+            welcome_key_package_refs(entry.welcome.clone()).expect("the Welcome decodes"),
             vec![kp.reference.clone()]
         );
         let joined = join_group(
@@ -554,7 +554,7 @@ fn each_joiner_gets_its_own_welcome() {
             CredentialRules::unverified(),
             client.writer(),
         )
-        .expect("joins");
+        .expect("each joiner joins");
         assert_eq!(
             joined.group.epoch_authenticator(),
             alice_group.epoch_authenticator()
@@ -577,10 +577,10 @@ fn the_next_application_generation_is_read_before_sending() {
     }
     let commit = bob_group
         .commit(NOW, options(), bob.signer(), bob.writer())
-        .expect("commits");
+        .expect("Bob commits");
     bob_group
         .merge(commit.staged, bob.writer())
-        .expect("merges");
+        .expect("Bob merges his commit");
     alice.process(&alice_group, &commit.commit);
     assert_eq!(alice_group.next_application_generation(), 0);
 }
@@ -604,7 +604,7 @@ fn padding_hides_the_data_length() {
                 alice.signer(),
                 alice.writer(),
             )
-            .expect("sends")
+            .expect("Alice sends padded data")
             .message;
         assert!(matches!(
             bob.process(&bob_group, &message),
@@ -630,10 +630,10 @@ fn padding_hides_the_data_length() {
             alice.signer(),
             alice.writer(),
         )
-        .expect("commits");
+        .expect("Alice commits padded");
     alice_group
         .merge(commit.staged, alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     bob.process(&bob_group, &commit.commit);
     assert_eq!(alice_group.epoch(), bob_group.epoch());
     assert_eq!(
@@ -650,11 +650,11 @@ fn a_signer_reporting_another_key_cannot_send_application_data() {
     let alice = Client::new("alice");
     let bob = Client::new("bob");
     let (alice_group, bob_group) = alice_and_bob(&alice, &bob);
-    let before = alice_group.parts().expect("encodes");
+    let before = alice_group.parts().expect("Alice's group encodes");
     let writes = alice.store.events.lock().unwrap().len();
 
     // The signature is Alice's and verifies; the reported key is not.
-    let other = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("generates");
+    let other = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("the suite is supported");
     let lying = ForeignSigner {
         key: alice.signer.clone(),
         reported: Some(other.signature_key()),
@@ -664,7 +664,7 @@ fn a_signer_reporting_another_key_cannot_send_application_data() {
         matches!(failed, Err(EmlsError::SignerFailed { .. })),
         "{failed:?}"
     );
-    assert_eq!(alice_group.parts().expect("encodes"), before);
+    assert_eq!(alice_group.parts().expect("Alice's group encodes"), before);
     assert_eq!(alice.store.events.lock().unwrap().len(), writes);
     alice.assert_stored(&alice_group);
 
@@ -673,7 +673,8 @@ fn a_signer_reporting_another_key_cannot_send_application_data() {
         key: alice.signer.clone(),
         reported: Some(alice.signer.signature_key()),
     };
-    let sent = send_with(&alice, &alice_group, honest, b"hi").expect("sends");
+    let sent =
+        send_with(&alice, &alice_group, honest, b"hi").expect("Alice sends with her own key");
     assert!(matches!(
         bob.process(&bob_group, &sent),
         Received::Application { data, .. } if data == b"hi"
@@ -688,10 +689,10 @@ fn a_signer_reporting_no_key_is_verified_in_full() {
     let alice = Client::new("alice");
     let bob = Client::new("bob");
     let (alice_group, bob_group) = alice_and_bob(&alice, &bob);
-    let before = alice_group.parts().expect("encodes");
+    let before = alice_group.parts().expect("Alice's group encodes");
 
     // Another key's signature, caught only by verifying it.
-    let other = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("generates");
+    let other = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("the suite is supported");
     let silent = ForeignSigner {
         key: other,
         reported: None,
@@ -701,13 +702,14 @@ fn a_signer_reporting_no_key_is_verified_in_full() {
         matches!(failed, Err(EmlsError::SignerFailed { .. })),
         "{failed:?}"
     );
-    assert_eq!(alice_group.parts().expect("encodes"), before);
+    assert_eq!(alice_group.parts().expect("Alice's group encodes"), before);
 
     let silent = ForeignSigner {
         key: alice.signer.clone(),
         reported: None,
     };
-    let sent = send_with(&alice, &alice_group, silent, b"hi").expect("sends");
+    let sent =
+        send_with(&alice, &alice_group, silent, b"hi").expect("Alice sends with her own key");
     assert!(matches!(
         bob.process(&bob_group, &sent),
         Received::Application { data, .. } if data == b"hi"
@@ -722,22 +724,23 @@ fn a_bad_signature_under_the_right_reported_key_is_refused_by_receivers() {
     let alice = Client::new("alice");
     let bob = Client::new("bob");
     let (alice_group, bob_group) = alice_and_bob(&alice, &bob);
-    let bob_before = bob_group.parts().expect("encodes");
+    let bob_before = bob_group.parts().expect("Bob's group encodes");
 
     // The documented trade-off: the key comparison passes and the message
     // is sent, but its signature is another key's.
-    let other = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("generates");
+    let other = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("the suite is supported");
     let forging = ForeignSigner {
         key: other,
         reported: Some(alice.signer.signature_key()),
     };
-    let sent = send_with(&alice, &alice_group, forging, b"x").expect("sends unverified");
+    let sent = send_with(&alice, &alice_group, forging, b"x")
+        .expect("the reported key passes the sender's comparison");
     let refused = bob_group.process(NOW, sent, bob.writer());
     assert!(
         matches!(&refused, Err(EmlsError::Check { check, .. }) if check == "Signature"),
         "{refused:?}"
     );
-    assert_eq!(bob_group.parts().expect("encodes"), bob_before);
+    assert_eq!(bob_group.parts().expect("Bob's group encodes"), bob_before);
 }
 
 /// A message from the epoch after the receiver's is a `FutureEpoch`
@@ -750,10 +753,10 @@ fn a_message_from_the_next_epoch_is_a_future_epoch_error() {
     let (alice_group, bob_group) = alice_and_bob(&alice, &bob);
     let commit = alice_group
         .commit(NOW, options(), alice.signer(), alice.writer())
-        .expect("commits");
+        .expect("Alice commits");
     alice_group
         .merge(commit.staged, alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     let early = alice.send(&alice_group, b"from epoch 2");
 
     let result = bob_group.process(NOW, early.clone(), bob.writer());
@@ -780,27 +783,29 @@ fn a_staged_commit_is_merged_once_and_only_in_its_epoch() {
 
     let lost = alice_group
         .commit(NOW, options(), alice.signer(), alice.writer())
-        .expect("commits");
+        .expect("Alice commits in epoch 1");
     let won = bob_group
         .commit(NOW, options(), bob.signer(), bob.writer())
-        .expect("commits");
-    bob_group.merge(won.staged, bob.writer()).expect("merges");
+        .expect("Bob commits in epoch 1");
+    bob_group
+        .merge(won.staged, bob.writer())
+        .expect("Bob merges his commit");
     alice.process(&alice_group, &won.commit);
     let stale = alice_group.merge(lost.staged.clone(), alice.writer());
     assert!(matches!(&stale, Err(EmlsError::EpochChanged)), "{stale:?}");
 
     let next = alice_group
         .commit(NOW, options(), alice.signer(), alice.writer())
-        .expect("commits");
+        .expect("Alice commits in epoch 2");
     alice_group
         .merge(next.staged.clone(), alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     let twice = alice_group.merge(next.staged, alice.writer());
     assert!(matches!(twice, Err(EmlsError::InvalidState { .. })));
 
     let discarded = alice_group
         .commit(NOW, options(), alice.signer(), alice.writer())
-        .expect("commits");
+        .expect("Alice commits in epoch 3");
     discarded.staged.discard();
     let merged = alice_group.merge(discarded.staged, alice.writer());
     assert!(matches!(merged, Err(EmlsError::InvalidState { .. })));
@@ -818,17 +823,17 @@ fn a_self_removed_member_is_told_to_delete_the_group() {
 
     let proposal = bob_group
         .propose_self_remove(NOW, bob.signer(), bob.writer())
-        .expect("proposes");
+        .expect("Bob proposes to remove himself");
     assert!(matches!(
         alice.process(&alice_group, &proposal.message),
         Received::Proposal { reference, .. } if reference == proposal.reference
     ));
     let commit = alice_group
         .commit(NOW, options(), alice.signer(), alice.writer())
-        .expect("commits");
+        .expect("Alice commits Bob's SelfRemove");
     alice_group
         .merge(commit.staged, alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     assert_eq!(
         bob.process(&bob_group, &commit.commit),
         Received::Removed {
@@ -858,7 +863,7 @@ fn proposals_by_reference_are_committed() {
         CredentialRules::unverified(),
         carol.signer(),
     )
-    .expect("creates");
+    .expect("Carol's KeyPackage is created");
     let add = bob_group
         .propose_add(
             NOW,
@@ -867,18 +872,18 @@ fn proposals_by_reference_are_committed() {
             bob.signer(),
             bob.writer(),
         )
-        .expect("proposes");
+        .expect("Bob proposes adding Carol");
     alice.process(&alice_group, &add.message);
     let update = bob_group
         .propose_update(NOW, WireFormat::PublicMessage, bob.signer(), bob.writer())
-        .expect("proposes");
+        .expect("Bob proposes an Update");
     alice.process(&alice_group, &update.message);
     let commit = alice_group
         .commit(NOW, options(), alice.signer(), alice.writer())
-        .expect("commits");
+        .expect("Alice commits Bob's proposals");
     alice_group
         .merge(commit.staged, alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     let Received::Commit {
         committer,
         external,
@@ -909,7 +914,7 @@ fn proposals_by_reference_are_committed() {
         CredentialRules::unverified(),
         carol.writer(),
     )
-    .expect("joins")
+    .expect("Carol joins")
     .group;
     assert_eq!(
         carol_group.epoch_authenticator(),
@@ -924,15 +929,15 @@ fn proposals_by_reference_are_committed() {
             alice.signer(),
             alice.writer(),
         )
-        .expect("proposes");
+        .expect("Alice proposes removing Carol");
     bob.process(&bob_group, &remove.message);
     carol.process(&carol_group, &remove.message);
     let commit = bob_group
         .commit(NOW, options(), bob.signer(), bob.writer())
-        .expect("commits");
+        .expect("Bob commits the Remove");
     bob_group
         .merge(commit.staged, bob.writer())
-        .expect("merges");
+        .expect("Bob merges his commit");
     alice.process(&alice_group, &commit.commit);
     assert_eq!(
         carol.process(&carol_group, &commit.commit),
@@ -959,7 +964,7 @@ fn a_commit_reports_the_proposals_it_left_out() {
 
     let update = bob_group
         .propose_update(NOW, WireFormat::PublicMessage, bob.signer(), bob.writer())
-        .expect("proposes");
+        .expect("Bob proposes an Update");
     alice.process(&alice_group, &update.message);
     let commit = alice_group
         .commit(
@@ -971,10 +976,10 @@ fn a_commit_reports_the_proposals_it_left_out() {
             alice.signer(),
             alice.writer(),
         )
-        .expect("commits");
+        .expect("Alice commits without Bob's Update");
     let merged = alice_group
         .merge(commit.staged, alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     let processed = bob.process(&bob_group, &commit.commit);
     assert_eq!(merged, processed);
     let Received::Commit { uncommitted, .. } = processed else {
@@ -1009,7 +1014,7 @@ fn a_client_joins_by_external_commit() {
 
     let group_info = alice_group
         .group_info(true, alice.signer())
-        .expect("signs a GroupInfo");
+        .expect("Alice signs a GroupInfo");
     let join = join_group_external(
         NOW,
         group_info,
@@ -1027,11 +1032,13 @@ fn a_client_joins_by_external_commit() {
         CredentialRules::unverified(),
         carol.signer(),
     )
-    .expect("starts an external join");
+    .expect("Carol starts an external join");
     assert!(carol.store.parts(b"group").is_empty());
     alice.process(&alice_group, &join.commit());
     bob.process(&bob_group, &join.commit());
-    let carol_group = join.accept(carol.writer()).expect("accepts");
+    let carol_group = join
+        .accept(carol.writer())
+        .expect("Carol's join is accepted");
     assert!(matches!(
         join.accept(carol.writer()),
         Err(EmlsError::InvalidState { .. })
@@ -1053,14 +1060,14 @@ fn a_client_joins_by_external_commit() {
 /// unknown cipher suite is `UnsupportedCipherSuite`.
 #[test]
 fn a_key_signer_round_trips_and_refuses_a_mismatched_pair() {
-    let a = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("generates");
-    let b = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("generates");
+    let a = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("the suite is supported");
+    let b = KeySigner::generate(DEFAULT_CIPHER_SUITE).expect("the suite is supported");
     let restored =
         KeySigner::from_key_pair(DEFAULT_CIPHER_SUITE, a.private_key(), a.signature_key())
-            .expect("restores");
+            .expect("a key signer's own pair restores it");
     assert_eq!(restored.signature_key(), a.signature_key());
     assert_eq!(
-        Signer::public_key(&*restored).expect("reports"),
+        Signer::public_key(&*restored).expect("a key signer reports its key"),
         Some(a.signature_key())
     );
     let mismatched =
@@ -1088,7 +1095,7 @@ fn malformed_input_is_a_decode_error() {
         alice.signer(),
         alice.writer(),
     )
-    .expect("creates");
+    .expect("Alice creates her group");
     let result = group.process(NOW, vec![0, 1, 0xff], alice.writer());
     assert!(matches!(result, Err(EmlsError::Decode { .. })));
     let result = load_group(
@@ -1133,10 +1140,10 @@ fn a_group_keeps_its_policy() {
         alice.signer(),
         alice.writer(),
     )
-    .expect("creates");
+    .expect("Alice creates her group");
     assert_eq!(group.policy(), policy);
-    let reloaded =
-        load_group(alice.store.parts(b"policy"), CredentialRules::unverified()).expect("loads");
+    let reloaded = load_group(alice.store.parts(b"policy"), CredentialRules::unverified())
+        .expect("Alice's stored group loads");
     assert_eq!(reloaded.policy(), policy);
 }
 
@@ -1157,7 +1164,7 @@ fn a_member_cap_refuses_a_third_member() {
         alice.signer(),
         alice.writer(),
     )
-    .expect("creates");
+    .expect("Alice creates her group");
     let add = |name: &'static str| {
         let client = Client::new(name);
         let kp = create_key_package(
@@ -1166,7 +1173,7 @@ fn a_member_cap_refuses_a_third_member() {
             CredentialRules::unverified(),
             client.signer(),
         )
-        .expect("creates");
+        .expect("the joiner's KeyPackage is created");
         group.commit(
             NOW,
             CommitOptions {
@@ -1178,7 +1185,9 @@ fn a_member_cap_refuses_a_third_member() {
         )
     };
     let commit = add("bob").expect("two members are within the cap");
-    group.merge(commit.staged, alice.writer()).expect("merges");
+    group
+        .merge(commit.staged, alice.writer())
+        .expect("Alice merges Bob's Add");
     let refused = add("carol").expect_err("a third member is refused");
     assert!(
         matches!(&refused, EmlsError::Check { check, .. } if check == "MemberCap"),
@@ -1223,7 +1232,7 @@ fn members_rotate_their_signature_keys() {
         .expect("Alice commits the Update");
     alice_group
         .merge(commit.staged, alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     bob.process(&bob_group, &commit.commit);
     let bob_group =
         load_group(bob.store.parts(b"group"), CredentialRules::unverified()).expect("Bob reloads");
@@ -1254,7 +1263,7 @@ fn members_rotate_their_signature_keys() {
         .expect("Alice commits her new key");
     alice_group
         .merge(commit.staged, alice.writer())
-        .expect("merges");
+        .expect("Alice merges her commit");
     bob.process(&bob_group, &commit.commit);
     let alice_group = load_group(alice.store.parts(b"group"), CredentialRules::unverified())
         .expect("Alice reloads");
@@ -1301,7 +1310,7 @@ fn past_epochs_expire_and_are_adopted() {
     let late = alice.send(&alice_group, b"before the rejoin");
     let group_info = alice_group
         .group_info(true, alice.signer())
-        .expect("signs a GroupInfo");
+        .expect("Alice signs a GroupInfo");
     let join = join_group_external(
         NOW,
         group_info,
@@ -1321,14 +1330,14 @@ fn past_epochs_expire_and_are_adopted() {
     )
     .expect("Bob starts his rejoin");
     alice.process(&alice_group, &join.commit());
-    let rejoined = join.accept(bob.writer()).expect("accepts");
+    let rejoined = join.accept(bob.writer()).expect("Bob's rejoin is accepted");
     assert!(matches!(
         rejoined.process(NOW, late.clone(), bob.writer()),
         Err(EmlsError::PastEpoch)
     ));
     rejoined
         .adopt_past_epochs(NOW, bob_group, bob.writer())
-        .expect("adopts");
+        .expect("Bob adopts his former group's epochs");
     assert_eq!(bob.store.last_event(), GroupEvent::PastEpochsAdopted);
     bob.assert_stored(&rejoined);
     assert!(matches!(
@@ -1350,11 +1359,13 @@ fn past_epochs_expire_and_are_adopted() {
         carol.signer(),
         carol.writer(),
     )
-    .expect("creates");
+    .expect("Carol creates her group");
     let commit = group
         .commit(NOW, options(), carol.signer(), carol.writer())
-        .expect("commits");
-    group.merge(commit.staged, carol.writer()).expect("merges");
+        .expect("Carol commits");
+    group
+        .merge(commit.staged, carol.writer())
+        .expect("Carol merges her commit");
     let writes = carol.store.events.lock().unwrap().len();
     group
         .expire_past_epochs(NOW + 60, carol.writer())
@@ -1362,7 +1373,7 @@ fn past_epochs_expire_and_are_adopted() {
     assert_eq!(carol.store.events.lock().unwrap().len(), writes);
     group
         .expire_past_epochs(NOW + 2 * 86_400, carol.writer())
-        .expect("expires");
+        .expect("Carol's old epochs expire");
     assert_eq!(carol.store.last_event(), GroupEvent::PastEpochsExpired);
     carol.assert_stored(&group);
 }
@@ -1388,9 +1399,9 @@ fn a_welcome_reusing_a_stored_group_id_is_refused() {
         mallory.signer(),
         mallory.writer(),
     )
-    .expect("creates");
+    .expect("Mallory creates her group");
     let kp = create_key_package(NOW, bob.leaf(), CredentialRules::unverified(), bob.signer())
-        .expect("creates a KeyPackage");
+        .expect("Bob's KeyPackage is created");
     let commit = impostor
         .commit(
             NOW,
@@ -1401,7 +1412,7 @@ fn a_welcome_reusing_a_stored_group_id_is_refused() {
             mallory.signer(),
             mallory.writer(),
         )
-        .expect("commits");
+        .expect("Mallory commits Bob's Add");
     let refused = join_group(
         NOW,
         commit.welcome.expect("an Add makes a Welcome"),

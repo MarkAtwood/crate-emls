@@ -226,11 +226,11 @@ fn a_foreign_verifier_sees_every_credential_with_its_origin() {
     let alice = Client::basic("alice");
     let bob = Client::basic("bob");
 
-    let group = alice.create(NOW, &rules).expect("creates");
+    let group = alice.create(NOW, &rules).expect("Alice creates her group");
     assert_eq!(verifier.origins(), [LeafOrigin::NewGroup]);
     let kp = bob
         .key_package(NOW + 1, &rules)
-        .expect("creates a KeyPackage");
+        .expect("Bob's KeyPackage is created");
     assert_eq!(verifier.origins().last(), Some(&LeafOrigin::KeyPackage));
     let commit = group
         .commit(
@@ -239,8 +239,10 @@ fn a_foreign_verifier_sees_every_credential_with_its_origin() {
             alice.signer(),
             writer(),
         )
-        .expect("commits");
-    group.merge(commit.staged, writer()).expect("merges");
+        .expect("Alice commits Bob's Add");
+    group
+        .merge(commit.staged, writer())
+        .expect("Alice merges her commit");
     assert!(verifier.origins().contains(&LeafOrigin::Add));
     // The committer's own UpdatePath leaf replaces its old one.
     let successors = verifier.successors.lock().unwrap().clone();
@@ -263,7 +265,7 @@ fn a_foreign_verifier_sees_every_credential_with_its_origin() {
         rules.clone(),
         writer(),
     )
-    .expect("joins");
+    .expect("Bob joins");
     let verified = verifier.verified.lock().unwrap().clone();
     for client in [&alice, &bob] {
         assert!(
@@ -301,10 +303,12 @@ fn a_refusing_verifier_refuses_the_credential_and_leaves_the_group() {
     );
     let mallory_kp = mallory
         .key_package(NOW, &open)
-        .expect("unverified, it creates");
+        .expect("Mallory's KeyPackage is created unverified");
 
     // Alice, checking credentials, refuses to commit Mallory.
-    let strict_group = alice.create(NOW, &strict).expect("creates");
+    let strict_group = alice
+        .create(NOW, &strict)
+        .expect("Alice creates her strict group");
     let refused = strict_group.commit(
         NOW,
         adding(vec![mallory_kp.key_package.clone()]),
@@ -316,8 +320,12 @@ fn a_refusing_verifier_refuses_the_credential_and_leaves_the_group() {
 
     // Bob, checking credentials, refuses Alice's commit adding Mallory,
     // made by Alice without checks.
-    let open_group = alice.create(NOW, &open).expect("creates");
-    let bob_kp = bob.key_package(NOW, &strict).expect("creates");
+    let open_group = alice
+        .create(NOW, &open)
+        .expect("Alice creates her open group");
+    let bob_kp = bob
+        .key_package(NOW, &strict)
+        .expect("Bob's KeyPackage is created");
     let add_bob = open_group
         .commit(
             NOW,
@@ -325,11 +333,13 @@ fn a_refusing_verifier_refuses_the_credential_and_leaves_the_group() {
             alice.signer(),
             writer(),
         )
-        .expect("commits");
-    open_group.merge(add_bob.staged, writer()).expect("merges");
+        .expect("Alice commits Bob's Add");
+    open_group
+        .merge(add_bob.staged, writer())
+        .expect("Alice merges her commit");
     let bob_group = join_group(
         NOW,
-        add_bob.welcome.expect("a Welcome"),
+        add_bob.welcome.expect("an Add makes a Welcome"),
         bob_kp.key_package,
         bob_kp.private,
         None,
@@ -337,7 +347,7 @@ fn a_refusing_verifier_refuses_the_credential_and_leaves_the_group() {
         strict.clone(),
         writer(),
     )
-    .expect("joins")
+    .expect("Bob joins")
     .group;
     let add_mallory = open_group
         .commit(
@@ -346,17 +356,19 @@ fn a_refusing_verifier_refuses_the_credential_and_leaves_the_group() {
             alice.signer(),
             writer(),
         )
-        .expect("commits without checks");
+        .expect("Alice commits Mallory without checks");
     let refused = bob_group.process(NOW, add_mallory.commit.clone(), writer());
     assert!(add_on_refusal(refused).contains("does not know"));
     assert_eq!(bob_group.epoch(), 1);
 
-    let reloaded = load_group(bob_group.parts().expect("encodes"), strict).expect("loads");
+    let reloaded = load_group(bob_group.parts().expect("Bob's group encodes"), strict)
+        .expect("Bob's group loads under strict rules");
     assert!(
         add_on_refusal(reloaded.process(NOW, add_mallory.commit.clone(), writer()))
             .contains("does not know")
     );
-    let unchecked = load_group(bob_group.parts().expect("encodes"), open).expect("loads");
+    let unchecked = load_group(bob_group.parts().expect("Bob's group encodes"), open)
+        .expect("Bob's group loads unchecked");
     assert!(matches!(
         unchecked.process(NOW, add_mallory.commit, writer()),
         Ok(Received::Commit { .. })
@@ -372,7 +384,7 @@ fn a_refused_successor_refuses_the_commit() {
         ..RecordingVerifier::default()
     }));
     let alice = Client::basic("alice");
-    let group = alice.create(NOW, &rules).expect("creates");
+    let group = alice.create(NOW, &rules).expect("Alice creates her group");
     let refused = group.commit(NOW, adding(Vec::new()), alice.signer(), writer());
     assert_eq!(add_on_refusal(refused), "no successor allowed");
     assert_eq!(group.epoch(), 0);
@@ -422,8 +434,10 @@ fn x509_rules_accept_chains_to_the_anchor() {
     let alice = Client::x509(|spki| pki.chain("CN=alice", spki));
     let bob = Client::x509(|spki| pki.chain("CN=bob", spki));
 
-    let group = alice.create(NOW, &rules).expect("creates");
-    let kp = bob.key_package(NOW, &rules).expect("creates a KeyPackage");
+    let group = alice.create(NOW, &rules).expect("Alice creates her group");
+    let kp = bob
+        .key_package(NOW, &rules)
+        .expect("Bob's KeyPackage is created");
     let commit = group
         .commit(
             NOW,
@@ -431,11 +445,13 @@ fn x509_rules_accept_chains_to_the_anchor() {
             alice.signer(),
             writer(),
         )
-        .expect("commits");
-    group.merge(commit.staged, writer()).expect("merges");
+        .expect("Alice commits Bob's Add");
+    group
+        .merge(commit.staged, writer())
+        .expect("Alice merges her commit");
     let joined = join_group(
         NOW,
-        commit.welcome.expect("a Welcome"),
+        commit.welcome.expect("an Add makes a Welcome"),
         kp.key_package,
         kp.private,
         None,
@@ -443,7 +459,7 @@ fn x509_rules_accept_chains_to_the_anchor() {
         rules,
         writer(),
     )
-    .expect("joins");
+    .expect("Bob joins");
     assert_eq!(
         joined.group.epoch_authenticator(),
         group.epoch_authenticator()
@@ -481,7 +497,8 @@ fn x509_rules_refuse_what_rfc_5280_refuses() {
     let impostor = Pki::impostor();
     assert!(refusal(Client::x509(|spki| impostor.chain("CN=eve", spki))).contains("trust anchor"));
     let forged = Client::x509(|spki| {
-        let other = p256::ecdsa::SigningKey::from_slice(&[11; 32]).expect("a P-256 key");
+        let other = p256::ecdsa::SigningKey::from_slice(&[11; 32])
+            .expect("the bytes are a valid P-256 key");
         let ee = sign_p256(
             &other,
             builder(INTERMEDIATE, "CN=eve", spki, Profile::end_entity()),
@@ -593,15 +610,17 @@ fn x509_rules_check_validity_with_grace_except_in_a_joined_tree() {
     assert!(refusal.contains("validity period"));
     alice
         .key_package(NOW + 200, &pki.rules(100))
-        .expect("within the grace period");
+        .expect("Alice's certificate is within the grace period");
     assert!(add_on_refusal(alice.key_package(NOW + 201, &pki.rules(100))).contains("validity"));
 
     // Alice adds Bob while her certificate is valid; Bob joins after it
     // expired, which the tree check allows.
     let rules = pki.rules(0);
     let bob = Client::x509(|spki| pki.chain("CN=bob", spki));
-    let group = alice.create(NOW, &rules).expect("creates");
-    let kp = bob.key_package(NOW, &rules).expect("creates");
+    let group = alice.create(NOW, &rules).expect("Alice creates her group");
+    let kp = bob
+        .key_package(NOW, &rules)
+        .expect("Bob's KeyPackage is created");
     let commit = group
         .commit(
             NOW,
@@ -609,10 +628,10 @@ fn x509_rules_check_validity_with_grace_except_in_a_joined_tree() {
             alice.signer(),
             writer(),
         )
-        .expect("commits");
+        .expect("Alice commits Bob's Add");
     join_group(
         NOW + 1000,
-        commit.welcome.expect("a Welcome"),
+        commit.welcome.expect("an Add makes a Welcome"),
         kp.key_package,
         kp.private,
         None,
@@ -649,13 +668,16 @@ fn ed25519_spki(key: &[u8]) -> SubjectPublicKeyInfoOwned {
             oid: ED25519,
             parameters: None,
         },
-        subject_public_key: BitString::from_bytes(key).expect("a key"),
+        subject_public_key: BitString::from_bytes(key).expect("the key's bytes make a bit string"),
     }
 }
 
 /// A time as UTCTime, which RFC 5280 uses before 2050.
 fn utc(unix: u64) -> Time {
-    Time::UtcTime(UtcTime::from_unix_duration(Duration::from_secs(unix)).expect("before 2050"))
+    Time::UtcTime(
+        UtcTime::from_unix_duration(Duration::from_secs(unix))
+            .expect("the test times are before 2050"),
+    )
 }
 
 /// What a certificate says besides its names and key.
@@ -734,43 +756,46 @@ fn builder(
 ) -> CertificateBuilder<Names> {
     let mut builder = CertificateBuilder::new(
         Names {
-            issuer: Name::from_str(issuer).expect("a name"),
-            subject: Name::from_str(subject).expect("a name"),
+            issuer: Name::from_str(issuer).expect("the issuer name parses"),
+            subject: Name::from_str(subject).expect("the subject name parses"),
         },
         SerialNumber::from(1u32),
         Validity::new(utc(profile.not_before), utc(profile.not_after)),
         spki,
     )
-    .expect("a builder");
+    .expect("the certificate's fields are valid");
     if let Some(path_len_constraint) = profile.ca {
         builder
             .add_extension(&BasicConstraints {
                 ca: true,
                 path_len_constraint,
             })
-            .expect("an extension");
+            .expect("the extension encodes");
     }
     if let Some(usages) = profile.key_usage {
         builder
             .add_extension(&KeyUsage(usages))
-            .expect("an extension");
+            .expect("the extension encodes");
     }
     if subject.starts_with("CN=") && profile.ca.is_none() {
         let uri = format!("mls:{}", &subject[3..]);
         builder
             .add_extension(&SubjectAltName(vec![
-                GeneralName::UniformResourceIdentifier(Ia5String::new(&uri).expect("ASCII")),
+                GeneralName::UniformResourceIdentifier(
+                    Ia5String::new(&uri).expect("the URI is ASCII"),
+                ),
             ]))
-            .expect("an extension");
+            .expect("the extension encodes");
     }
     if profile.critical_unknown {
         builder
             .add_extension(Extension {
                 extn_id: ObjectIdentifier::new_unwrap("1.3.6.1.4.1.99999.1"),
                 critical: true,
-                extn_value: OctetString::new(vec![0x05, 0x00]).expect("an octet string"),
+                extn_value: OctetString::new(vec![0x05, 0x00])
+                    .expect("two octets fit an octet string"),
             })
-            .expect("an extension");
+            .expect("the extension encodes");
     }
     builder
 }
@@ -802,8 +827,8 @@ struct Pki {
 fn sign_ed25519(key: &ed25519_dalek::SigningKey, builder: CertificateBuilder<Names>) -> Vec<u8> {
     let certificate: Certificate = builder
         .build::<_, ed25519_dalek::Signature>(key)
-        .expect("a certificate");
-    certificate.to_der().expect("encodes")
+        .expect("the key signs the certificate");
+    certificate.to_der().expect("the certificate encodes")
 }
 
 /// Signs the certificate `builder` makes with the P-256 `key`
@@ -811,8 +836,8 @@ fn sign_ed25519(key: &ed25519_dalek::SigningKey, builder: CertificateBuilder<Nam
 fn sign_p256(key: &p256::ecdsa::SigningKey, builder: CertificateBuilder<Names>) -> Vec<u8> {
     let certificate: Certificate = builder
         .build::<_, p256::ecdsa::DerSignature>(key)
-        .expect("a certificate");
-    certificate.to_der().expect("encodes")
+        .expect("the key signs the certificate");
+    certificate.to_der().expect("the certificate encodes")
 }
 
 impl Pki {
@@ -855,14 +880,15 @@ impl Pki {
         root_name: &str,
         profile: Profile,
     ) -> Intermediate {
-        let key = p256::ecdsa::SigningKey::from_slice(&[9; 32]).expect("a P-256 key");
+        let key =
+            p256::ecdsa::SigningKey::from_slice(&[9; 32]).expect("the bytes are a valid P-256 key");
         let spki = SubjectPublicKeyInfoOwned::from_der(
             key.verifying_key()
                 .to_public_key_der()
-                .expect("encodes")
+                .expect("the intermediate's key encodes")
                 .as_bytes(),
         )
-        .expect("decodes");
+        .expect("the intermediate's key decodes");
         let der = sign_ed25519(root, builder(root_name, INTERMEDIATE, spki, profile));
         Intermediate { der, key }
     }
@@ -902,7 +928,8 @@ impl Pki {
     /// The built-in rules trusting the root, with `grace` seconds of
     /// grace.
     fn rules(&self, grace: u64) -> Arc<CredentialRules> {
-        CredentialRules::x509(vec![self.root_der.clone()], grace).expect("a valid anchor")
+        CredentialRules::x509(vec![self.root_der.clone()], grace)
+            .expect("the root is a valid anchor")
     }
 }
 
@@ -953,6 +980,156 @@ fn welcome_with_basic_external_sender(
     welcome_with_external_sender(creator, credential, sender, key_package)
 }
 
+/// The creator of a group made with the emls core directly, as another
+/// implementation would make it: the bindings cannot set
+/// `external_senders` themselves. It checks nothing beyond the core.
+struct CoreCreator {
+    /// The creator's group, in its latest epoch.
+    group: emls::group::Group,
+    /// The creator's signature private key.
+    key: emls_crypto::SignaturePrivateKey,
+}
+
+impl CoreCreator {
+    /// Creates a group in which `creator` presents `credential` and lists
+    /// `senders` as its external senders, if any.
+    fn new(
+        creator: &Client,
+        credential: emls::messages::Credential,
+        senders: &[emls::messages::ExternalSender],
+    ) -> Self {
+        use emls::group::{CreateParams, Group as CoreGroup};
+        use emls::messages::{Capabilities, CredentialType, Extensions};
+
+        let key = emls_crypto::SignaturePrivateKey::from(creator.signer.private_key());
+        let registry = emls::registry::Registry::new();
+        let env = core_env(&registry);
+        let suite = emls::messages::CipherSuite(DEFAULT_CIPHER_SUITE);
+        let step = CoreGroup::create(
+            &env,
+            &mut OsRandom,
+            CreateParams {
+                group_id: b"group".to_vec(),
+                cipher_suite: suite,
+                credential,
+                signature_key: creator.signer.signature_key(),
+                capabilities: Capabilities {
+                    credentials: vec![CredentialType::X509],
+                    ..Capabilities::default()
+                },
+                lifetime: emls::messages::Lifetime {
+                    not_before: NOW - 3600,
+                    not_after: NOW + 30 * 86_400,
+                },
+                leaf_extensions: Extensions::default(),
+                extensions: if senders.is_empty() {
+                    Extensions::default()
+                } else {
+                    senders_extension(senders)
+                },
+                policy: emls::state::Policy::default(),
+            },
+        )
+        .expect("an empty registry accepts any group parameters");
+        let group = drive_core(step, &env, &key)
+            .expect("the creator's own key signs")
+            .group;
+        Self { group, key }
+    }
+
+    /// Commits `proposals` and moves to the epoch the commit makes.
+    /// Returns the commit and the Welcome, if it adds anyone.
+    fn commit(&mut self, proposals: Vec<emls::messages::Proposal>) -> (Vec<u8>, Option<Vec<u8>>) {
+        use emls::emls_codec::Encode as _;
+        use emls::group::{CommitOptions as CoreCommitOptions, NoPsks};
+
+        let registry = emls::registry::Registry::new();
+        let env = core_env(&registry);
+        let step = self
+            .group
+            .commit(
+                &env,
+                &mut OsRandom,
+                CoreCommitOptions {
+                    proposals,
+                    ..CoreCommitOptions::default()
+                },
+                &NoPsks,
+            )
+            .expect("the tests commit only proposals valid in the group");
+        let out = drive_core(step, &env, &self.key).expect("the creator's own key signs");
+        // The creator keeps no store, so there are no erased parts to delete.
+        let _ = self
+            .group
+            .merge(out.staged)
+            .expect("a commit the creator just made applies to its group");
+        (
+            out.message.to_bytes().expect("a commit encodes"),
+            out.welcome
+                .map(|w| w.to_bytes().expect("a Welcome encodes")),
+        )
+    }
+
+    /// Adds the KeyPackage (`MLSMessage`) `key_package` and returns the
+    /// Welcome for it.
+    fn add(&mut self, key_package: &[u8]) -> Vec<u8> {
+        use emls::messages::{MlsMessage, MlsMessageBody, Proposal};
+
+        let message: MlsMessage =
+            emls::emls_codec::decode_exact(key_package).expect("the bindings encode KeyPackages");
+        let MlsMessageBody::KeyPackage(key_package) = message.body else {
+            panic!("not a KeyPackage message")
+        };
+        self.commit(vec![Proposal::Add(Box::new(key_package))])
+            .1
+            .expect("an Add makes a Welcome")
+    }
+}
+
+/// The environment a [`CoreCreator`] runs in, at [`NOW`].
+fn core_env(registry: &emls::registry::Registry) -> emls::Env<'_> {
+    emls::Env {
+        crypto: &emls_crypto_rustcrypto::RustCryptoProvider,
+        registry,
+        now: NOW,
+    }
+}
+
+/// Drives `step` to its end, signing with `key`.
+///
+/// # Errors
+///
+/// Returns the step's error.
+fn drive_core<P: emls::step::Resume>(
+    step: emls::step::Step<P, P::Output>,
+    env: &emls::Env<'_>,
+    key: &emls_crypto::SignaturePrivateKey,
+) -> emls::Result<P::Output> {
+    let suite = emls::messages::CipherSuite(DEFAULT_CIPHER_SUITE);
+    let ops = env.crypto.suite(suite).expect("the suite is supported");
+    emls::step::drive(
+        step,
+        env,
+        &mut OsRandom,
+        &emls::step::KeySigner { ops, key },
+    )
+}
+
+/// A GroupContextExtensions list holding only `external_senders` with
+/// `senders`.
+fn senders_extension(senders: &[emls::messages::ExternalSender]) -> emls::messages::Extensions {
+    use emls::emls_codec::Encode as _;
+    use emls::messages::{Extension, ExtensionType, Extensions};
+
+    Extensions(vec![Extension {
+        extension_type: ExtensionType::EXTERNAL_SENDERS,
+        extension_data: senders
+            .to_vec()
+            .to_bytes()
+            .expect("external senders encode"),
+    }])
+}
+
 /// Returns the Welcome a group made with the emls core directly, whose
 /// creator `creator` presents `credential` and lists `sender` as its one
 /// external sender, sends the joiner of the KeyPackage `key_package`.
@@ -962,74 +1139,7 @@ fn welcome_with_external_sender(
     sender: emls::messages::ExternalSender,
     key_package: &[u8],
 ) -> Vec<u8> {
-    use emls::emls_codec::{Encode as _, decode_exact};
-    use emls::group::{
-        CommitOptions as CoreCommitOptions, CreateParams, Group as CoreGroup, NoPsks,
-    };
-    use emls::messages::{
-        Capabilities, CredentialType, Extension, ExtensionType, Extensions, MlsMessage,
-        MlsMessageBody, Proposal,
-    };
-    use emls::step::{KeySigner as CoreKeySigner, drive};
-
-    let registry = emls::registry::Registry::new();
-    let env = emls::Env {
-        crypto: &emls_crypto_rustcrypto::RustCryptoProvider,
-        registry: &registry,
-        now: NOW,
-    };
-    let rng = &mut OsRandom;
-    let suite = emls::messages::CipherSuite(DEFAULT_CIPHER_SUITE);
-    let ops = env.crypto.suite(suite).expect("the suite is supported");
-    let key = emls_crypto::SignaturePrivateKey::from(creator.signer.private_key());
-    let signer = CoreKeySigner { ops, key: &key };
-    let senders = vec![sender];
-    let step = CoreGroup::create(
-        &env,
-        rng,
-        CreateParams {
-            group_id: b"group".to_vec(),
-            cipher_suite: suite,
-            credential,
-            signature_key: creator.signer.signature_key(),
-            capabilities: Capabilities {
-                credentials: vec![CredentialType::X509],
-                ..Capabilities::default()
-            },
-            lifetime: emls::messages::Lifetime {
-                not_before: NOW - 3600,
-                not_after: NOW + 30 * 86_400,
-            },
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions(vec![Extension {
-                extension_type: ExtensionType::EXTERNAL_SENDERS,
-                extension_data: senders.to_bytes().expect("encodes"),
-            }]),
-            policy: emls::state::Policy::default(),
-        },
-    )
-    .expect("creates");
-    let group = drive(step, &env, rng, &signer).expect("signs").group;
-    let message: MlsMessage = decode_exact(key_package).expect("a KeyPackage message");
-    let MlsMessageBody::KeyPackage(key_package) = message.body else {
-        panic!("not a KeyPackage message")
-    };
-    let step = group
-        .commit(
-            &env,
-            rng,
-            CoreCommitOptions {
-                proposals: vec![Proposal::Add(Box::new(key_package))],
-                ..CoreCommitOptions::default()
-            },
-            &NoPsks,
-        )
-        .expect("commits");
-    let out = drive(step, &env, rng, &signer).expect("signs");
-    out.welcome
-        .expect("an Add makes a Welcome")
-        .to_bytes()
-        .expect("encodes")
+    CoreCreator::new(creator, credential, &[sender]).add(key_package)
 }
 
 /// Under the built-in X.509 rules, a client refuses to join a group that
@@ -1041,7 +1151,9 @@ fn x509_rules_refuse_a_basic_external_sender() {
     let rules = pki.rules(0);
     let alice = Client::x509(|spki| pki.chain("CN=alice", spki));
     let bob = Client::x509(|spki| pki.chain("CN=bob", spki));
-    let kp = bob.key_package(NOW, &rules).expect("creates a KeyPackage");
+    let kp = bob
+        .key_package(NOW, &rules)
+        .expect("Bob's KeyPackage is created");
     let welcome = welcome_with_basic_external_sender(&alice, core_x509(&alice), &kp.key_package);
     let refused = add_on_refusal(join_group(
         NOW,
@@ -1060,8 +1172,8 @@ fn x509_rules_refuse_a_basic_external_sender() {
 }
 
 /// A foreign verifier is asked about an external sender with a basic
-/// credential, with that sender's origin, and its refusal refuses the
-/// join.
+/// credential, with the origin of a sender in a group joined, and its
+/// refusal refuses the join.
 #[test]
 fn a_foreign_verifier_sees_a_basic_external_sender() {
     let verifier = Arc::new(RecordingVerifier {
@@ -1071,7 +1183,9 @@ fn a_foreign_verifier_sees_a_basic_external_sender() {
     let rules = CredentialRules::with_verifier(verifier.clone());
     let alice = Client::basic("alice");
     let bob = Client::basic("bob");
-    let kp = bob.key_package(NOW, &rules).expect("creates a KeyPackage");
+    let kp = bob
+        .key_package(NOW, &rules)
+        .expect("Bob's KeyPackage is created");
     let credential = emls::messages::Credential::Basic {
         identity: b"alice".to_vec(),
     };
@@ -1089,12 +1203,176 @@ fn a_foreign_verifier_sees_a_basic_external_sender() {
     assert!(refused.contains("the directory does not know"), "{refused}");
     let verified = verifier.verified.lock().unwrap();
     assert!(verified.iter().any(|(credential, _, check)| {
-        check.origin == LeafOrigin::ExternalSender
+        check.origin == LeafOrigin::ReceivedExternalSender
             && *credential
                 == Credential::Basic {
                     identity: b"intruder".to_vec(),
                 }
     }));
+}
+
+/// A foreign verifier is asked about an external sender of a type the
+/// bindings do not model as `Other`, carrying only its type, and its
+/// refusal refuses the join.
+#[test]
+fn a_foreign_verifier_sees_an_unmodelled_external_sender_as_its_type() {
+    let verifier = Arc::new(RefusingOthers::default());
+    let rules = CredentialRules::with_verifier(verifier.clone());
+    let alice = Client::basic("alice");
+    let bob = Client::basic("bob");
+    let kp = bob
+        .key_package(NOW, &rules)
+        .expect("Bob's KeyPackage is created");
+    let sender = emls::messages::ExternalSender {
+        signature_key: KeySigner::generate(DEFAULT_CIPHER_SUITE)
+            .expect("the suite is supported")
+            .signature_key(),
+        credential: emls::messages::Credential::Other {
+            credential_type: emls::messages::CredentialType(0xf0f0),
+            // One vector of three octets, as every credential body is.
+            body: vec![3, 1, 2, 3],
+        },
+    };
+    let welcome = CoreCreator::new(
+        &alice,
+        emls::messages::Credential::Basic {
+            identity: b"alice".to_vec(),
+        },
+        &[sender],
+    )
+    .add(&kp.key_package);
+    let refused = add_on_refusal(join_group(
+        NOW,
+        welcome,
+        kp.key_package,
+        kp.private,
+        None,
+        default_policy(),
+        rules,
+        writer(),
+    ));
+    assert_eq!(refused, "a credential type this verifier does not know");
+    assert_eq!(
+        *verifier.others.lock().unwrap(),
+        vec![(0xf0f0, LeafOrigin::ReceivedExternalSender)]
+    );
+}
+
+/// A verifier that accepts `Basic` credentials and refuses `Other` ones,
+/// recording the type and origin of each it refuses.
+#[derive(Default)]
+struct RefusingOthers {
+    /// The type and origin of each `Other` credential refused.
+    others: Mutex<Vec<(u16, LeafOrigin)>>,
+}
+
+impl CredentialVerifier for RefusingOthers {
+    fn verify(
+        &self,
+        credential: Credential,
+        _signature_key: Vec<u8>,
+        check: LeafCheck,
+    ) -> Result<(), CallbackError> {
+        match credential {
+            Credential::Other { credential_type } => {
+                self.others
+                    .lock()
+                    .unwrap()
+                    .push((credential_type, check.origin));
+                Err(CallbackError::Failed {
+                    reason: "a credential type this verifier does not know".into(),
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn successor(
+        &self,
+        _old: Credential,
+        _new: Credential,
+        _check: LeafCheck,
+    ) -> Result<(), CallbackError> {
+        Ok(())
+    }
+}
+
+/// A member checking a commit that changes the `external_senders` list
+/// asks the verifier only about the entries the commit adds, with the
+/// origin of a sender being introduced: the entry the list already had
+/// was checked when it was introduced.
+#[test]
+fn a_changed_sender_list_asks_only_about_the_added_senders() {
+    let verifier = Arc::new(RecordingVerifier::default());
+    let rules = CredentialRules::with_verifier(verifier.clone());
+    let alice = Client::basic("alice");
+    let bob = Client::basic("bob");
+    let sender = |identity: &[u8]| emls::messages::ExternalSender {
+        signature_key: KeySigner::generate(DEFAULT_CIPHER_SUITE)
+            .expect("the suite is supported")
+            .signature_key(),
+        credential: emls::messages::Credential::Basic {
+            identity: identity.to_vec(),
+        },
+    };
+    let first = sender(b"first");
+    let second = sender(b"second");
+    let kp = bob
+        .key_package(NOW, &rules)
+        .expect("Bob's KeyPackage is created");
+    let mut creator = CoreCreator::new(
+        &alice,
+        emls::messages::Credential::Basic {
+            identity: b"alice".to_vec(),
+        },
+        std::slice::from_ref(&first),
+    );
+    let welcome = creator.add(&kp.key_package);
+    let group = join_group(
+        NOW,
+        welcome,
+        kp.key_package,
+        kp.private,
+        None,
+        default_policy(),
+        rules,
+        writer(),
+    )
+    .expect("the recording verifier accepts every credential")
+    .group;
+    verifier.verified.lock().unwrap().clear();
+    let (commit, _) = creator.commit(vec![emls::messages::Proposal::GroupContextExtensions(
+        senders_extension(&[first, second.clone()]),
+    )]);
+    group
+        .process(NOW, commit, writer())
+        .expect("the recording verifier accepts every credential");
+    let senders: Vec<_> = verifier
+        .verified
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, _, check)| {
+            matches!(
+                check.origin,
+                LeafOrigin::ExternalSender | LeafOrigin::ReceivedExternalSender
+            )
+        })
+        .cloned()
+        .collect();
+    assert_eq!(
+        senders,
+        vec![(
+            Credential::Basic {
+                identity: b"second".to_vec()
+            },
+            second.signature_key,
+            LeafCheck {
+                origin: LeafOrigin::ExternalSender,
+                now: NOW
+            }
+        )]
+    );
 }
 
 /// A chain may end with any copy of the anchor's root: a re-issued one,
@@ -1157,16 +1435,9 @@ fn core_x509(client: &Client) -> emls::messages::Credential {
     }
 }
 
-/// A client joins, under the built-in X.509 rules, a group whose x509
-/// external sender's certificate has expired since it was listed: the
-/// sender's validity is not checked, so the group stays joinable.
-#[test]
-fn x509_rules_let_a_client_join_a_group_whose_external_sender_expired() {
-    let pki = Pki::new();
-    let rules = pki.rules(0);
-    let alice = Client::x509(|spki| pki.chain("CN=alice", spki));
-    let bob = Client::x509(|spki| pki.chain("CN=bob", spki));
-    let notary = Client::x509(|spki| {
+/// The notary of `pki`, whose certificate expired before [`NOW`].
+fn expired_notary(pki: &Pki) -> Client {
+    Client::x509(|spki| {
         pki.chain_with(
             "CN=notary",
             spki,
@@ -1175,12 +1446,27 @@ fn x509_rules_let_a_client_join_a_group_whose_external_sender_expired() {
                 ..Profile::end_entity()
             },
         )
-    });
+    })
+}
+
+/// A client joins, under the built-in X.509 rules, a group whose x509
+/// external sender's certificate has expired since it was listed: a
+/// sender in a group joined is not checked for validity, so the group
+/// stays joinable.
+#[test]
+fn x509_rules_let_a_client_join_a_group_whose_external_sender_expired() {
+    let pki = Pki::new();
+    let rules = pki.rules(0);
+    let alice = Client::x509(|spki| pki.chain("CN=alice", spki));
+    let bob = Client::x509(|spki| pki.chain("CN=bob", spki));
+    let notary = expired_notary(&pki);
     let sender = emls::messages::ExternalSender {
         signature_key: notary.signer.signature_key(),
         credential: core_x509(&notary),
     };
-    let kp = bob.key_package(NOW, &rules).expect("creates a KeyPackage");
+    let kp = bob
+        .key_package(NOW, &rules)
+        .expect("Bob's KeyPackage is created");
     let welcome = welcome_with_external_sender(&alice, core_x509(&alice), sender, &kp.key_package);
     join_group(
         NOW,
@@ -1192,31 +1478,78 @@ fn x509_rules_let_a_client_join_a_group_whose_external_sender_expired() {
         rules,
         writer(),
     )
-    .expect("joins although the sender's certificate expired");
+    .expect("Bob joins although the sender's certificate expired");
+}
+
+/// Under the built-in X.509 rules, a member refuses a commit that lists
+/// an external sender whose certificate has already expired: a sender
+/// being introduced must be valid now, and the member stays in its epoch.
+#[test]
+fn x509_rules_refuse_a_commit_introducing_an_expired_external_sender() {
+    let pki = Pki::new();
+    let rules = pki.rules(0);
+    let alice = Client::x509(|spki| pki.chain("CN=alice", spki));
+    let bob = Client::x509(|spki| pki.chain("CN=bob", spki));
+    let notary = expired_notary(&pki);
+    let sender = emls::messages::ExternalSender {
+        signature_key: notary.signer.signature_key(),
+        credential: core_x509(&notary),
+    };
+    let kp = bob
+        .key_package(NOW, &rules)
+        .expect("Bob's KeyPackage is created");
+    let mut creator = CoreCreator::new(&alice, core_x509(&alice), &[]);
+    let welcome = creator.add(&kp.key_package);
+    let (commit, _) = creator.commit(vec![emls::messages::Proposal::GroupContextExtensions(
+        senders_extension(&[sender]),
+    )]);
+    let group = join_group(
+        NOW,
+        welcome,
+        kp.key_package,
+        kp.private,
+        None,
+        default_policy(),
+        rules,
+        writer(),
+    )
+    .expect("Bob's rules accept the group before it lists the sender")
+    .group;
+    let refused = add_on_refusal(group.process(NOW, commit, writer()));
+    assert!(refused.contains("validity"), "{refused}");
+    assert_eq!(group.epoch(), 1, "the member stays in its epoch");
 }
 
 /// Returns the DER of a certificate made of `certificate`'s
 /// tbsCertificate and signature under the outer signatureAlgorithm
 /// `algorithm`, which x509-cert's builder cannot make differ.
 fn with_outer_algorithm(certificate: &[u8], algorithm: ObjectIdentifier) -> Vec<u8> {
-    let certificate = Certificate::from_der(certificate).expect("decodes");
-    let mut body = certificate.tbs_certificate().to_der().expect("encodes");
+    let certificate = Certificate::from_der(certificate).expect("the certificate decodes");
+    let mut body = certificate
+        .tbs_certificate()
+        .to_der()
+        .expect("the tbsCertificate encodes");
     body.extend(
         AlgorithmIdentifierOwned {
             oid: algorithm,
             parameters: None,
         }
         .to_der()
-        .expect("encodes"),
+        .expect("the algorithm encodes"),
     );
-    body.extend(certificate.signature().to_der().expect("encodes"));
+    body.extend(
+        certificate
+            .signature()
+            .to_der()
+            .expect("the signature encodes"),
+    );
     tlv(0x30, &body)
 }
 
 /// Returns the DER encoding of the value with identifier octet `tag` and
 /// contents `contents`, of at most 65 535 octets.
 fn tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
-    let len = u16::try_from(contents.len()).expect("a small value");
+    let len = u16::try_from(contents.len()).expect("the contents fit in 65 535 octets");
     let mut der = vec![tag];
     match len {
         0..=0x7f => der.push(len as u8),
@@ -1242,7 +1575,7 @@ fn reencoded(
     algorithm: ObjectIdentifier,
     sign: impl Fn(&[u8]) -> Vec<u8>,
 ) -> Vec<u8> {
-    let certificate = Certificate::from_der(certificate).expect("decodes");
+    let certificate = Certificate::from_der(certificate).expect("the certificate decodes");
     let t = certificate.tbs_certificate();
     let mut tbs = Vec::new();
     if version > 0 {
@@ -1252,24 +1585,32 @@ fn reencoded(
         oid: algorithm,
         parameters: None,
     };
-    tbs.extend(t.serial_number().to_der().expect("encodes"));
-    tbs.extend(algorithm.to_der().expect("encodes"));
-    tbs.extend(t.issuer().to_der().expect("encodes"));
-    tbs.extend(t.validity().to_der().expect("encodes"));
-    tbs.extend(t.subject().to_der().expect("encodes"));
-    tbs.extend(t.subject_public_key_info().to_der().expect("encodes"));
+    tbs.extend(
+        t.serial_number()
+            .to_der()
+            .expect("the serial number encodes"),
+    );
+    tbs.extend(algorithm.to_der().expect("the algorithm encodes"));
+    tbs.extend(t.issuer().to_der().expect("the issuer encodes"));
+    tbs.extend(t.validity().to_der().expect("the validity encodes"));
+    tbs.extend(t.subject().to_der().expect("the subject encodes"));
+    tbs.extend(
+        t.subject_public_key_info()
+            .to_der()
+            .expect("the public key info encodes"),
+    );
     if unique_id {
         // [2] IMPLICIT BIT STRING: no unused bits, one octet.
         tbs.extend(tlv(0x82, &[0x00, 0x01]));
     }
     if extensions && let Some(list) = t.extensions() {
-        tbs.extend(tlv(0xa3, &list.to_der().expect("encodes")));
+        tbs.extend(tlv(0xa3, &list.to_der().expect("the extensions encode")));
     }
     let tbs = tlv(0x30, &tbs);
-    let signature = BitString::from_bytes(&sign(&tbs)).expect("a bit string");
+    let signature = BitString::from_bytes(&sign(&tbs)).expect("the signature fits a bit string");
     let mut body = tbs;
-    body.extend(algorithm.to_der().expect("encodes"));
-    body.extend(signature.to_der().expect("encodes"));
+    body.extend(algorithm.to_der().expect("the algorithm encodes"));
+    body.extend(signature.to_der().expect("the signature encodes"));
     tlv(0x30, &body)
 }
 
@@ -1324,7 +1665,7 @@ fn x509_rules_check_not_before_with_grace() {
     assert!(add_on_refusal(early.key_package(NOW, &pki.rules(99))).contains("validity period"));
     early
         .key_package(NOW, &pki.rules(100))
-        .expect("within the grace period");
+        .expect("the early certificate is within the grace period");
 }
 
 /// A well-formed trust anchor whose key the verifier cannot use is
@@ -1339,7 +1680,8 @@ fn x509_rules_refuse_an_anchor_with_an_unsupported_key() {
             oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1"),
             parameters: None,
         },
-        subject_public_key: BitString::from_bytes(&[0; 16]).expect("a bit string"),
+        subject_public_key: BitString::from_bytes(&[0; 16])
+            .expect("the placeholder key fits a bit string"),
     };
     let anchor = sign_ed25519(
         &pki.root,
@@ -1362,18 +1704,24 @@ fn x509_rules_allow_a_successor_only_with_the_same_names() {
     let rules = pki.rules(0);
     let alice = Client::x509(|spki| pki.chain("CN=alice", spki));
     let bob = Client::x509(|spki| pki.chain("CN=bob", spki));
-    let group = alice.create(NOW, &rules).expect("creates");
-    let kp = bob.key_package(NOW, &rules).expect("creates a KeyPackage");
+    let group = alice.create(NOW, &rules).expect("Alice creates her group");
+    let kp = bob
+        .key_package(NOW, &rules)
+        .expect("Bob's KeyPackage is created");
     let commit = group
         .commit(NOW, adding(vec![kp.key_package]), alice.signer(), writer())
-        .expect("commits");
-    group.merge(commit.staged, writer()).expect("merges");
-    let group_info = group.group_info(true, alice.signer()).expect("a GroupInfo");
+        .expect("Alice commits Bob's Add");
+    group
+        .merge(commit.staged, writer())
+        .expect("Alice merges her commit");
+    let group_info = group
+        .group_info(true, alice.signer())
+        .expect("Alice signs a GroupInfo");
     let bob_leaf = group
         .members()
         .into_iter()
         .find(|m| m.credential == bob.credential)
-        .expect("bob is a member")
+        .expect("Bob is a member")
         .leaf;
 
     let rejoin = |client: &Client| {
@@ -1393,7 +1741,8 @@ fn x509_rules_allow_a_successor_only_with_the_same_names() {
             client.signer(),
         )
     };
-    rejoin(&Client::x509(|spki| pki.chain("CN=bob", spki))).expect("the same names");
+    rejoin(&Client::x509(|spki| pki.chain("CN=bob", spki)))
+        .expect("a successor with the same names is allowed");
     let refused = add_on_refusal(rejoin(&Client::x509(|spki| pki.chain("CN=mallory", spki))));
     assert!(refused.contains("other identifiers"), "{refused}");
 }
@@ -1414,7 +1763,7 @@ fn x509_rules_check_ca_validity_but_not_the_anchors() {
     );
     alice
         .key_package(NOW + 200, &pki.rules(100))
-        .expect("within the intermediate's grace period");
+        .expect("the intermediate is within its grace period");
 
     let expired_root = sign_ed25519(
         &pki.root,
@@ -1428,7 +1777,8 @@ fn x509_rules_check_ca_validity_but_not_the_anchors() {
             },
         ),
     );
-    let rules = CredentialRules::x509(vec![expired_root], 0).expect("a valid anchor");
+    let rules = CredentialRules::x509(vec![expired_root], 0)
+        .expect("the expired root is a well-formed anchor");
     Client::x509(|spki| pki.chain("CN=bob", spki))
         .key_package(NOW, &rules)
         .expect("the anchor's validity period is not used");
@@ -1514,7 +1864,7 @@ fn x509_rules_refuse_extensions_and_unique_ids_their_version_forbids() {
     };
     v1_end_entity(false)
         .key_package(NOW, &rules)
-        .expect("a v1 end entity without extensions or unique identifiers");
+        .expect("a v1 end entity without extensions or unique identifiers is accepted");
     let refused = add_on_refusal(v1_end_entity(true).key_package(NOW, &rules));
     assert!(
         refused.contains("v1 certificate with unique identifiers"),
@@ -1537,13 +1887,15 @@ fn x509_rules_refuse_a_repeated_extension() {
         pki.root_name,
         INTERMEDIATE,
         Certificate::from_der(&pki.intermediate.der)
-            .expect("decodes")
+            .expect("the intermediate certificate decodes")
             .tbs_certificate()
             .subject_public_key_info()
             .clone(),
         Profile::ca(),
     );
-    twice.add_extension(&constraints).expect("an extension");
+    twice
+        .add_extension(&constraints)
+        .expect("the extension encodes");
     let doubled = Intermediate {
         der: sign_ed25519(&pki.root, twice),
         key: pki.intermediate.key.clone(),
@@ -1555,9 +1907,11 @@ fn x509_rules_refuse_a_repeated_extension() {
     let bob = Client::x509(|spki| {
         let mut ee = builder(INTERMEDIATE, "CN=bob", spki, Profile::end_entity());
         ee.add_extension(&SubjectAltName(vec![
-            GeneralName::UniformResourceIdentifier(Ia5String::new("mls:mallory").expect("ASCII")),
+            GeneralName::UniformResourceIdentifier(
+                Ia5String::new("mls:mallory").expect("the URI is ASCII"),
+            ),
         ]))
-        .expect("an extension");
+        .expect("the extension encodes");
         vec![
             sign_p256(&pki.intermediate.key, ee),
             pki.intermediate.der.clone(),
@@ -1575,11 +1929,11 @@ fn x509_rules_accept_a_chain_to_any_of_several_anchors() {
     let impostor = Pki::impostor();
     let third = Pki::build("CN=Third Root CA", [13; 32]);
     let rules = CredentialRules::x509(vec![impostor.root_der.clone(), pki.root_der.clone()], 0)
-        .expect("valid anchors");
+        .expect("both roots are valid anchors");
     for (name, ca) in [("CN=alice", &pki), ("CN=eve", &impostor)] {
         Client::x509(|spki| ca.chain(name, spki))
             .key_package(NOW, &rules)
-            .expect("a chain to one of the anchors");
+            .expect("a chain to either anchor is accepted");
     }
     let refused = add_on_refusal(
         Client::x509(|spki| third.chain("CN=mallory", spki)).key_package(NOW, &rules),
@@ -1599,14 +1953,14 @@ fn x509_rules_accept_certificates_without_key_usage() {
     });
     Client::x509(|spki| pki.chain_via(&no_usage_ca, "CN=alice", spki))
         .key_package(NOW, &rules)
-        .expect("a CA without keyUsage");
+        .expect("a CA without keyUsage is accepted");
     let no_usage_ee = Profile {
         key_usage: None,
         ..Profile::end_entity()
     };
     Client::x509(|spki| pki.chain_with("CN=bob", spki, no_usage_ee))
         .key_package(NOW, &rules)
-        .expect("an end entity without keyUsage");
+        .expect("an end entity without keyUsage is accepted");
 }
 
 /// A path length constraint does not count self-issued certificates
@@ -1693,13 +2047,17 @@ fn x509_rules_accept_every_supported_issuer_key_kind() {
         let ops = emls_crypto_rustcrypto::RustCryptoProvider
             .suite(suite)
             .expect("the suite is built in");
-        let (private, public) = ops.signature_key_pair(&mut OsRandom).expect("a key pair");
+        let (private, public) = ops
+            .signature_key_pair(&mut OsRandom)
+            .expect("the suite generates a key pair");
         let spki = SubjectPublicKeyInfoOwned {
             algorithm: AlgorithmIdentifierOwned {
                 oid: key_algorithm,
-                parameters: curve.map(|c| x509_cert::der::Any::encode_from(&c).expect("encodes")),
+                parameters: curve
+                    .map(|c| x509_cert::der::Any::encode_from(&c).expect("the curve encodes")),
             },
-            subject_public_key: BitString::from_bytes(&public).expect("a bit string"),
+            subject_public_key: BitString::from_bytes(&public)
+                .expect("the public key fits a bit string"),
         };
         let ca = sign_ed25519(
             &pki.root,
@@ -1714,7 +2072,7 @@ fn x509_rules_accept_every_supported_issuer_key_kind() {
                     builder("CN=Kind CA", "CN=alice", spki, Profile::end_entity()),
                 );
                 let ee = reencoded(&ee, 2, true, false, algorithm, |tbs| {
-                    ops.sign(&private, tbs).expect("signs")
+                    ops.sign(&private, tbs).expect("the suite signs")
                 });
                 vec![ee, ca.clone()]
             })

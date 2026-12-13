@@ -2,13 +2,75 @@
 
 All notable changes to emls are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crates
-will follow [Semantic Versioning](https://semver.org/) from their first
-release.
+follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-The first release, 0.1, is in preparation. It has not been audited. What
-follows is what it contains.
+The next release is 0.2.0, for every crate together: it breaks
+`EpochCheck`.
+
+### Added
+
+- `LeafOrigin::ReceivedExternalSender`, for a credential in the
+  `external_senders` of a group whose state is received as it is (see
+  Changed), and `EpochSource`, which says where an `EpochCheck`'s epoch
+  comes from.
+- `registry::external_senders`, which walks an `external_senders`
+  extension into its entries without decoding their credentials, and
+  `EpochCheck::external_senders_to_check` and
+  `EpochCheck::external_sender_check`, which give a credential handler
+  the entries to check (not those a commit keeps) and the `LeafCheck` to
+  check them with.
+- Credential checks in the Kotlin bindings: `CredentialRules`, either
+  `x509(trustAnchors, expiryGraceSecs)`, a built-in X.509 chain verifier,
+  or `withVerifier(verifier)`, a `CredentialVerifier` in Kotlin, which
+  gets each credential with a `LeafCheck` (`LeafOrigin` and the time), or
+  `unverified()`. A verifier is asked about external senders too: at a
+  join as `RECEIVED_EXTERNAL_SENDER`, and as `EXTERNAL_SENDER` when a
+  commit adds one; a sender a commit keeps is not asked about again. The
+  built-in rules accept an expired certificate only in a tree or sender
+  list a client joins.
+- `bindings/webmls`, a polyfill of Firefox's experimental `window.MLS`
+  on emls compiled to WebAssembly, persisting in IndexedDB. Not
+  published to npm.
+
+### Changed
+
+- **Breaking:** `EpochCheck`'s `previous` and `commit` fields are
+  replaced by `source: EpochSource`: `Created`, `Received` (a group
+  state taken as it is, by a client joining or a hub observing) or
+  `Commit(CommitCheck)`. The previous epoch's extensions are the
+  commit's `context.extensions`. A handler can now tell a group being
+  created, which introduces its extensions, from one received, which
+  both had `previous: None`. `EpochCheck`, `EpochSource`,
+  `CommitCheck` and `ProposalCheck` are `#[non_exhaustive]`, so later
+  additions will not break handlers and policies. Code outside emls can
+  no longer build them: a handler's tests reach `validate_epoch` by
+  driving a group with the handler registered, as emls-x509's do.
+- **Breaking, in behaviour:** emls-x509 gives `LeafOrigin::ExternalSender`
+  only to an `external_senders` credential being introduced, by the
+  group's creator or by a commit, and the new
+  `LeafOrigin::ReceivedExternalSender` to one in a group joined or
+  observed, so a verifier can accept a sender whose certificate has
+  expired since it was introduced, as it can a tree's leaves, while still
+  refusing an expired one being introduced. Migration: a `ChainVerifier`
+  that matches on `ExternalSender` now sees joins under the new origin,
+  which a catch-all arm would judge by its default rule, possibly a
+  looser one, with no error; give the new origin the rule you meant for
+  senders at a join.
+- emls-x509 checks, in a commit that changes `external_senders`, only
+  the entries it adds, not those the list already had octet for octet:
+  they were checked when introduced, and one whose certificate had since
+  expired made every change to the list fail.
+- **Breaking, Kotlin bindings:** `createKeyPackage`, `createGroup`,
+  `joinGroup`, `joinGroupExternal` and `loadGroup` take a required
+  `CredentialRules`. Pass `CredentialRules.unverified()` for 0.1.0's
+  behaviour, which checked no credential beyond emls's identity rule.
+
+## [0.1.0] - 2026-12-12
+
+The first release, published from commit 2a1307c. It has not been
+audited. What follows is what it contains.
 
 ### The protocol
 
@@ -331,4 +393,5 @@ follows is what it contains.
 - Benchmarks against OpenMLS and mls-rs, in time, CPU instructions,
   memory and storage.
 
-[Unreleased]: https://github.com/MarkAtwood/crate-emls/commits/main
+[Unreleased]: https://github.com/MarkAtwood/crate-emls/compare/2a1307c...main
+[0.1.0]: https://github.com/MarkAtwood/crate-emls/commit/2a1307c

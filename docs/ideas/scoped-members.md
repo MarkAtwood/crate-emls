@@ -282,7 +282,7 @@ needs commit rights.
 
 - Met: a commit that adds an agent and grants its scope in the same
   commit is checked in one place, `validate_epoch`, which sees the new
-  state and, through `EpochCheck::commit`, the committer and the old
+  state and, through `EpochSource::Commit`, the committer and the old
   state that authorizes it.
 - No role marker in emls itself: the scope is this note's own
   component and policy, and every application that wants roles

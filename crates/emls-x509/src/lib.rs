@@ -15,9 +15,12 @@
 //! proposal, an UpdatePath) a leaf with an `x509` credential must pass, in
 //! order, the checks below. So must an `x509` credential in the group's
 //! `external_senders` extension, against the signature key listed with
-//! it, when a group is created, joined or observed with the extension and
-//! when a commit adds or changes it (RFC 9420 §5.3.1); the verifier sees
-//! [`LeafOrigin::ExternalSender`] then. The checks:
+//! it, when a group is created with the extension or a commit adds it to
+//! the list (RFC 9420 §5.3.1), and when a group is joined or observed with
+//! it; the verifier sees [`LeafOrigin::ExternalSender`](emls::registry::LeafOrigin::ExternalSender) for the first two
+//! and [`LeafOrigin::ReceivedExternalSender`](emls::registry::LeafOrigin::ReceivedExternalSender) for the last, so
+//! it can accept a sender whose certificate has expired since it was
+//! introduced, as it can a [`LeafOrigin::Tree`](emls::registry::LeafOrigin::Tree) leaf. The checks:
 //!
 //! - **Encoding** ([`X509Credential::from_credential`]): at least one
 //!   certificate, end entity first, each one canonical DER (it decodes and
@@ -36,7 +39,7 @@
 //!   passes it the [`LeafCheck`] of the leaf: the caller's time
 //!   ([`Env::now`](emls::Env::now)) to check validity periods against,
 //!   and why the leaf is checked
-//!   ([`LeafOrigin`]), for rules that differ
+//!   ([`LeafOrigin`](emls::registry::LeafOrigin)), for rules that differ
 //!   between, say, a member being added and one already in a tree.
 //!
 //! When a member's `x509` credential is replaced (§5.3.1), the new one
@@ -61,7 +64,7 @@
 //! expires while the commit is in flight is valid for some and not for
 //! others. A verifier that checks expiry can allow a margin, and can
 //! accept, in a tree a client joins
-//! ([`LeafOrigin::Tree`]), members whose
+//! ([`LeafOrigin::Tree`](emls::registry::LeafOrigin::Tree)), members whose
 //! certificates expired after they were added. RFC 9420 §5.3.1 leaves the
 //! rest to the application's authentication service.
 //!
@@ -100,8 +103,8 @@ use der::asn1::ObjectIdentifier;
 use der::{Decode, Encode};
 use emls::emls_codec::{Decode as _, Reader};
 use emls::error::Refusal;
-use emls::messages::{Credential, CredentialType, ExtensionType, LeafNode};
-use emls::registry::{EpochCheck, ExtensionHandler, LeafCheck, LeafOrigin, Registry};
+use emls::messages::{Credential, CredentialType, LeafNode};
+use emls::registry::{EpochCheck, ExtensionHandler, LeafCheck, Registry};
 use x509_cert::Certificate;
 use x509_cert::ext::pkix::SubjectAltName;
 use x509_cert::ext::pkix::name::GeneralName;
@@ -444,50 +447,24 @@ impl X509Rules {
         Ok(Some(credential))
     }
 
-    /// Checks each `x509` credential in the epoch's `external_senders`
-    /// extension as a leaf's, against the signature key listed with it,
-    /// unless the epoch comes from a commit that left the extension as it
-    /// was: then they were checked when it was introduced.
-    ///
-    /// The list is walked by hand rather than decoded, since decoding a
-    /// credential of an add-on's type needs the registry, which a handler
-    /// does not see. Each credential's body after its type is taken to be
-    /// one vector, as every type RFC 9420 and the drafts define is.
+    /// Checks each `x509` credential among the epoch's
+    /// [`external_senders_to_check`](EpochCheck::external_senders_to_check)
+    /// as a leaf's, against the signature key listed with it.
     fn check_external_senders(
         &self,
         epoch: &EpochCheck<'_>,
     ) -> core::result::Result<(), emls::error::Refusal> {
-        let Some(data) = epoch.extensions.get(ExtensionType::EXTERNAL_SENDERS) else {
-            return Ok(());
-        };
-        if epoch
-            .previous
-            .and_then(|p| p.get(ExtensionType::EXTERNAL_SENDERS))
-            == Some(data)
-        {
-            return Ok(());
-        }
         let malformed = |_| emls::error::Refusal::from("a malformed external_senders extension");
-        let mut outer = Reader::new(data);
-        let mut list = outer.vector().map_err(malformed)?;
-        outer.finish().map_err(malformed)?;
-        let check = LeafCheck {
-            origin: LeafOrigin::ExternalSender,
-            now: epoch.now,
-            extensions: Some(epoch.extensions),
-        };
-        while !list.is_empty() {
-            let signature_key = list.opaque().map_err(malformed)?;
-            let credential_type = CredentialType::decode(&mut list.clone()).map_err(malformed)?;
-            if credential_type != CredentialType::X509 {
-                CredentialType::decode(&mut list).map_err(malformed)?;
-                list.opaque().map_err(malformed)?;
+        let check = epoch.external_sender_check();
+        for sender in epoch.external_senders_to_check().map_err(malformed)? {
+            if sender.credential_type != CredentialType::X509 {
                 continue;
             }
-            let credential = Credential::decode(&mut list).map_err(malformed)?;
+            let credential =
+                Credential::decode(&mut Reader::new(sender.credential)).map_err(malformed)?;
             let credential = X509Credential::from_credential(&credential)?
                 .expect("an x509 credential decodes as one");
-            credential.check_binding(signature_key)?;
+            credential.check_binding(sender.signature_key)?;
             self.verifier.verify(&credential, &check)?;
         }
         Ok(())

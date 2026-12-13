@@ -302,7 +302,7 @@ anyone can verify at the time it is used.
   tree, so the commitment check cannot run where the round state is
   updated. It can run at commit time in `validate_epoch` instead, which
   gets the suite's operations (`EpochCheck::ops`), the new round state,
-  and the commit's AppEphemeral reveals (`EpochCheck::commit`).
+  and the commit's AppEphemeral reveals (`EpochSource::Commit`).
 - Threshold variants need prime-order group arithmetic and proofs, which
   `SuiteOps` does not offer; they belong in an add-on with its own
   caller-supplied crypto trait (as in mental-poker).

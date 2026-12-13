@@ -139,8 +139,10 @@ export interface Backend {
   load(): Promise<Array<[Uint8Array, Uint8Array]>>;
   /**
    * Stores the writes as one transaction; an undefined value deletes the
-   * key. Resolves with the backend's new version. The polyfill wipes the
-   * value arrays once this settles, so a backend stores copies.
+   * key. Resolves with the backend's new version, and only once the
+   * writes would survive a crash: the polyfill shows the operation's
+   * result then. The polyfill wipes the value arrays once this settles, so
+   * a backend stores copies.
    */
   apply(writes: Array<[Uint8Array, Uint8Array | undefined]>): Promise<unknown>;
   /**

@@ -105,7 +105,7 @@ mark which of their checks are which.
   the components no context or tree; a component that verifies a
   signature or a hash does it in `validate_epoch`, which sees the new
   state and the commit's proposals. (governance, coin, scoped-members)
-- Done: `EpochCheck::commit` gives `validate_epoch` the commit that
+- Done: `EpochSource::Commit` gives `validate_epoch` the commit that
   produced the epoch, as the `CommitPolicy` saw it (old context and
   tree, committer, proposals with their senders, authenticated data),
   next to the new extensions and tree. A rule that needs both the old

@@ -82,7 +82,7 @@ everywhere):
   and at least one member keeps `edit_policy` (so the room cannot lock
   itself).
 - The component's `Component::validate_epoch` (with its state,
-  `EpochCheck::tree` and `EpochCheck::commit`) checks invariants of the
+  `EpochCheck::tree` and `EpochSource::Commit`) checks invariants of the
   new epoch: for example that some current leaf holds `edit_policy`.
 
 Rules applied after the fact, at the application level (never refuse a
@@ -131,7 +131,7 @@ claims to be compatible with it.
 **needs:**
 
 - Met: `CommitCheck` sees the old context, not the staged extensions,
-  but `validate_epoch` now gets the commit too (`EpochCheck::commit`:
+  but `validate_epoch` now gets the commit too (`EpochSource::Commit`:
   old context and tree, committer, proposals). So "an Add in the same
   commit as the AppDataUpdate that gives the new member a role", and a
   rule such as "a committer may not grant a role higher than its own",

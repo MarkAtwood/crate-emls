@@ -148,8 +148,10 @@ pub enum Credential {
         /// The certificates.
         certificates: Vec<Vec<u8>>,
     },
-    /// A credential of a type emls's registry knows but these bindings do
-    /// not model; returned only, never accepted.
+    /// A credential of a type these bindings do not model, of which only
+    /// the type is given: one emls's registry knows, in a group's members,
+    /// or any type at all in a group's `external_senders`, which is not
+    /// decoded. Returned only, never accepted.
     Other {
         /// The credential type.
         credential_type: u16,

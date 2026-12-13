@@ -86,7 +86,9 @@ fn check_bit(origin: LeafOrigin, now: u64) -> u64 {
         LeafOrigin::ExternalCommit => 4,
         LeafOrigin::Tree => 5,
         LeafOrigin::NewGroup => 6,
-        _ => 7,
+        LeafOrigin::ExternalSender => 7,
+        LeafOrigin::ReceivedExternalSender => 8,
+        _ => 9,
     };
     let time = match now {
         1 => 0,
@@ -146,7 +148,12 @@ impl ChainVerifier for TestVerifier {
         let validity = ee.tbs_certificate().validity();
         let valid = validity.not_before.to_unix_duration().as_secs() <= check.now
             && check.now <= validity.not_after.to_unix_duration().as_secs();
-        if !valid && check.origin != LeafOrigin::Tree {
+        if !valid
+            && !matches!(
+                check.origin,
+                LeafOrigin::Tree | LeafOrigin::ReceivedExternalSender
+            )
+        {
             return Err("a certificate outside its validity period".into());
         }
         Ok(())
@@ -501,7 +508,7 @@ fn alice_and_bob(env: &Env<'_>, rng: &mut TestRng) -> (Member, Member, Device, D
             None,
         )
         .expect("adds Bob");
-    let b = join(env, welcome.expect("a Welcome"), &kp, &bob).expect("Bob joins");
+    let b = join(env, welcome.expect("an Add makes a Welcome"), &kp, &bob).expect("Bob joins");
     (a, b, alice, bob)
 }
 
@@ -855,7 +862,13 @@ fn certificates_are_checked_at_the_callers_time() {
             None,
         )
         .expect("Alice adds Bob within the hour");
-    let mut b = join(&early, welcome.expect("a Welcome"), &bob_kp, &bob).expect("Bob joins");
+    let mut b = join(
+        &early,
+        welcome.expect("an Add makes a Welcome"),
+        &bob_kp,
+        &bob,
+    )
+    .expect("Bob joins");
 
     let carol_kp = key_package(&late, rng, &carol, cert(&carol, "carol", Time::INFINITY))
         .expect("Carol's certificate is valid");
@@ -871,8 +884,13 @@ fn certificates_are_checked_at_the_callers_time() {
         .group
         .process(&late, &commit, &NoPsks)
         .expect("Bob follows");
-    let mut c = join(&late, welcome.expect("a Welcome"), &carol_kp, &carol)
-        .expect("Carol accepts Bob's expired certificate in the tree");
+    let mut c = join(
+        &late,
+        welcome.expect("an Add makes a Welcome"),
+        &carol_kp,
+        &carol,
+    )
+    .expect("Carol accepts Bob's expired certificate in the tree");
     assert!(verifier.checked(LeafOrigin::Tree, LATE));
 
     let (commit, _) = b
@@ -1005,7 +1023,9 @@ fn a_p256_certificate_binds() {
 /// verifier must accept its chain, with the origin
 /// [`LeafOrigin::ExternalSender`]. The committer refuses its own commit
 /// otherwise; the commit introducing a valid one is accepted by every
-/// member.
+/// member. A client joining after the sender's certificate expired sees
+/// it with the origin [`LeafOrigin::ReceivedExternalSender`], which the
+/// verifier accepts expired, as it does a tree's leaves.
 #[test]
 fn external_sender_credentials_are_checked() {
     let verifier = Arc::new(TestVerifier::new());
@@ -1071,4 +1091,104 @@ fn external_sender_credentials_are_checked() {
         .group
         .process(&late, &commit, &NoPsks)
         .expect("Bob follows");
+
+    let carol = device(rng, SUITE);
+    let kp = key_package(
+        &late,
+        rng,
+        &carol,
+        credential(vec![issue(
+            ed25519_spki(&carol.public),
+            1,
+            "CN=Carol",
+            &["mimi://example.com/u/carol"],
+        )]),
+    )
+    .expect("Carol's certificate binds her key");
+    let (_, welcome) = a
+        .commit(
+            &late,
+            rng,
+            vec![Proposal::Add(Box::new(kp.key_package.clone()))],
+            None,
+        )
+        .expect("Alice adds Carol");
+    join(&late, welcome.expect("an Add makes a Welcome"), &kp, &carol)
+        .expect("Carol joins with the expired external sender");
+    assert!(verifier.checked(LeafOrigin::ReceivedExternalSender, LATE));
+    assert!(!verifier.checked(LeafOrigin::ExternalSender, LATE));
+}
+
+/// A commit that changes the `external_senders` list checks only the
+/// entries it adds: one the list already had was checked when it was
+/// introduced, so a sender whose certificate has since expired does not
+/// block adding another, while an expired sender being added is still
+/// refused.
+#[test]
+fn a_changed_sender_list_checks_only_the_entries_it_adds() {
+    let verifier = Arc::new(TestVerifier::new());
+    let registry = registry(verifier.clone());
+    let env = Env {
+        crypto: &RustCryptoProvider,
+        registry: &registry,
+        now: 1,
+    };
+    let late = Env { now: LATE, ..env };
+    let rng = &mut TestRng::new(32);
+    let (mut a, mut b, _, _) = alice_and_bob(&env, rng);
+    // An external sender named `name`, whose certificate is valid from
+    // time 1 until `not_after`.
+    let mut sender = |name: &str, not_after: &str| {
+        let device = device(rng, SUITE);
+        ExternalSender {
+            signature_key: device.public.clone(),
+            credential: credential(vec![issue_until(
+                ed25519_spki(&device.public),
+                1,
+                &format!("CN={name}"),
+                &[&format!("mimi://example.com/{name}")],
+                Time::from_str(not_after).expect("a time"),
+            )]),
+        }
+    };
+    // Valid until 3600, so expired at LATE.
+    let first = sender("first", "1970-01-01T01:00:00Z");
+    let second = sender("second", "2100-01-01T00:00:00Z");
+    let expired = sender("expired", "1970-01-01T00:00:00Z");
+    let listing = |senders: Vec<ExternalSender>| {
+        vec![Proposal::GroupContextExtensions(Extensions(vec![
+            Extension {
+                extension_type: ExtensionType::EXTERNAL_SENDERS,
+                extension_data: emls::emls_codec::Encode::to_bytes(&senders)
+                    .expect("external senders encode"),
+            },
+        ]))]
+    };
+
+    let (commit, _) = a
+        .commit(&env, rng, listing(vec![first.clone()]), None)
+        .expect("the first sender is valid when listed");
+    let _ = b
+        .group
+        .process(&env, &commit, &NoPsks)
+        .expect("Bob accepts the first sender");
+
+    let (commit, _) = a
+        .commit(
+            &late,
+            rng,
+            listing(vec![first.clone(), second.clone()]),
+            None,
+        )
+        .expect("the kept first sender is not checked again");
+    let _ = b
+        .group
+        .process(&late, &commit, &NoPsks)
+        .expect("Bob accepts the second sender beside the expired first");
+    assert!(verifier.checked(LeafOrigin::ExternalSender, LATE));
+
+    assert_eq!(
+        refused(a.commit(&late, rng, listing(vec![first, second, expired]), None)).to_string(),
+        "a certificate outside its validity period"
+    );
 }

@@ -37,10 +37,31 @@ fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
 fun unhex(s: String): ByteArray = ByteArray(s.length / 2) { s.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
 
-/** Fails the test with `message` unless `condition` holds. */
-fun check(condition: Boolean, message: String) {
+/**
+ * Fails the test with `message` unless `condition` holds. Named apart
+ * from `kotlin.check`, which throws IllegalStateException and prints
+ * nothing.
+ */
+fun ok(condition: Boolean, message: String) {
     if (!condition) throw AssertionError(message)
     println("ok: $message")
+}
+
+/**
+ * Fails the test with `message` unless `operation` throws an `E`, and
+ * returns it, for its content to be checked too.
+ */
+inline fun <reified E : Throwable> throws(message: String, operation: () -> Unit): E {
+    try {
+        operation()
+    } catch (e: Throwable) {
+        if (e is E) {
+            println("ok: $message")
+            return e
+        }
+        throw AssertionError("$message: got $e", e)
+    }
+    throw AssertionError("$message: nothing was thrown")
 }
 
 /**
@@ -102,7 +123,7 @@ fun leaf(name: String, signatureKey: ByteArray) = LeafParams(
 )
 
 fun applicationData(received: Received): String {
-    check(received is Received.Application, "the message is application data")
+    ok(received is Received.Application, "the message is application data")
     return String((received as Received.Application).data)
 }
 
@@ -121,54 +142,51 @@ fun main() {
 
     // Alice creates the group and adds Bob through his KeyPackage.
     val aliceGroup = createGroup(NOW, groupId, leaf("alice", alice.signatureKey()), defaultPolicy(), unverified, alice, aliceStore)
-    check(aliceStore.events.last() == GroupEvent.GroupCreated, "creating the group wrote it")
+    ok(aliceStore.events.last() == GroupEvent.GroupCreated, "creating the group wrote it")
     val kp = createKeyPackage(NOW, leaf("bob", bobPublic), unverified, bob)
     val add = aliceGroup.commit(NOW, CommitOptions(add = listOf(kp.keyPackage), wireFormat = WireFormat.PUBLIC_MESSAGE, welcomePerJoiner = true), alice, aliceStore)
-    check(aliceStore.events.last() is GroupEvent.CommitStaged, "the commit was staged before it was returned")
+    ok(aliceStore.events.last() is GroupEvent.CommitStaged, "the commit was staged before it was returned")
     aliceGroup.merge(add.staged, aliceStore)
-    check(add.welcome == null, "a Welcome per joiner replaces the combined one")
+    ok(add.welcome == null, "a Welcome per joiner replaces the combined one")
     val bobWelcome = add.joinerWelcomes.single()
-    check(bobWelcome.leaf == 1u && bobWelcome.keyPackageRef.contentEquals(kp.reference), "Bob's Welcome is listed for his leaf and KeyPackage")
+    ok(bobWelcome.leaf == 1u && bobWelcome.keyPackageRef.contentEquals(kp.reference), "Bob's Welcome is listed for his leaf and KeyPackage")
     val welcome = bobWelcome.welcome
-    check(welcomeKeyPackageRefs(welcome).single().contentEquals(kp.reference), "the Welcome names Bob's KeyPackage")
+    ok(welcomeKeyPackageRefs(welcome).single().contentEquals(kp.reference), "the Welcome names Bob's KeyPackage")
 
     // Bob joins from the Welcome.
     val joined = joinGroup(NOW, welcome, kp.keyPackage, kp.`private`, null, defaultPolicy(), unverified, bobStore)
     var bobGroup = joined.group
-    check(joined.consumedKeyPackage!!.contentEquals(kp.reference), "joining consumed Bob's KeyPackage")
-    check(bobGroup.epoch() == 1UL && aliceGroup.epoch() == 1UL, "both are in epoch 1")
-    check(bobGroup.members().size == 2, "the group has two members")
+    ok(joined.consumedKeyPackage!!.contentEquals(kp.reference), "joining consumed Bob's KeyPackage")
+    ok(bobGroup.epoch() == 1UL && aliceGroup.epoch() == 1UL, "both are in epoch 1")
+    ok(bobGroup.members().size == 2, "the group has two members")
 
     // Application messages, both ways.
-    check(aliceGroup.nextApplicationGeneration() == 0u, "Alice's next message will have generation 0")
+    ok(aliceGroup.nextApplicationGeneration() == 0u, "Alice's next message will have generation 0")
     val hello = aliceGroup.sendApplication(NOW, "hello bob".toByteArray(), ByteArray(0), null, alice, aliceStore)
-    check(hello.generation == 0u, "Alice's first message has generation 0")
-    check(aliceGroup.nextApplicationGeneration() == 1u, "Alice's next message will have generation 1")
+    ok(hello.generation == 0u, "Alice's first message has generation 0")
+    ok(aliceGroup.nextApplicationGeneration() == 1u, "Alice's next message will have generation 1")
     val helloReceived = bobGroup.process(NOW, hello.message, bobStore)
-    check(applicationData(helloReceived) == "hello bob", "Bob reads Alice's message")
-    check((helloReceived as Received.Application).generation == 0u, "Bob sees the generation Alice sent")
+    ok(applicationData(helloReceived) == "hello bob", "Bob reads Alice's message")
+    ok((helloReceived as Received.Application).generation == 0u, "Bob sees the generation Alice sent")
     val reply = bobGroup.sendApplication(NOW, "hello alice".toByteArray(), ByteArray(0), Padding.StepFunction, bob, bobStore).message
-    check(reply.size >= hello.message.size + 16, "the step function pads Bob's reply")
-    check(applicationData(aliceGroup.process(NOW, reply, aliceStore)) == "hello alice", "Alice reads Bob's message")
-    check(alice.publicKey()!!.contentEquals(alice.signatureKey()), "the KeySigner reports its public key")
+    ok(reply.size >= hello.message.size + 16, "the step function pads Bob's reply")
+    ok(applicationData(aliceGroup.process(NOW, reply, aliceStore)) == "hello alice", "Alice reads Bob's message")
+    ok(alice.publicKey()!!.contentEquals(alice.signatureKey()), "the KeySigner reports its public key")
 
     // A signer that reports no key is verified in full, and still sends.
     val silent = JdkEd25519Signer(bobKeys.private, null)
     val quiet = bobGroup.sendApplication(NOW, "verified".toByteArray(), ByteArray(0), null, silent, bobStore).message
-    check(applicationData(aliceGroup.process(NOW, quiet, aliceStore)) == "verified", "Alice reads a fully verified message")
+    ok(applicationData(aliceGroup.process(NOW, quiet, aliceStore)) == "verified", "Alice reads a fully verified message")
 
     // A signer that reports another key than Bob's leaf is refused before
     // anything is written, though its signature is Bob's.
     val unchanged = bobGroup.parts().map { hex(it.key) + hex(it.value) }
     val writes = bobStore.events.size
     val lying = JdkEd25519Signer(bobKeys.private, alice.signatureKey())
-    try {
+    throws<EmlsException.SignerFailed>("a signer reporting another key is reported as SignerFailed") {
         bobGroup.sendApplication(NOW, "refused".toByteArray(), ByteArray(0), null, lying, bobStore)
-        throw AssertionError("a signer reporting another key must fail the send")
-    } catch (e: EmlsException.SignerFailed) {
-        check(true, "a signer reporting another key is reported as SignerFailed")
     }
-    check(
+    ok(
         bobGroup.parts().map { hex(it.key) + hex(it.value) } == unchanged && bobStore.events.size == writes,
         "the refused send left Bob's group and store unchanged",
     )
@@ -180,58 +198,55 @@ fun main() {
         bobGroup.sendApplication(NOW, "lost".toByteArray(), ByteArray(0), null, bob, bobStore)
         throw AssertionError("a failed write must fail the send")
     } catch (e: EmlsException.StoreFailed) {
-        check(e.reason == "disk full", "a failed write is reported as StoreFailed")
+        ok(e.reason == "disk full", "a failed write is reported as StoreFailed")
     }
     bobStore.failing = false
-    check(bobGroup.parts().map { hex(it.key) + hex(it.value) } == before, "a failed write left Bob's group unchanged")
-    check(aliceStore.holds(aliceGroup) && bobStore.holds(bobGroup), "each store holds its group")
+    ok(bobGroup.parts().map { hex(it.key) + hex(it.value) } == before, "a failed write left Bob's group unchanged")
+    ok(aliceStore.holds(aliceGroup) && bobStore.holds(bobGroup), "each store holds its group")
 
     // Bob restarts: his group comes back from his store.
     bobGroup.close()
     bobGroup = loadGroup(bobStore.parts(groupId), unverified)
-    check(bobGroup.epoch() == 1UL, "Bob's reloaded group is in epoch 1")
+    ok(bobGroup.epoch() == 1UL, "Bob's reloaded group is in epoch 1")
 
     // Bob commits an update; Alice processes it.
     val update = bobGroup.commit(NOW, CommitOptions(wireFormat = WireFormat.PUBLIC_MESSAGE), bob, bobStore)
     val merged = bobGroup.merge(update.staged, bobStore)
-    check(merged is Received.Commit && merged.epoch == 2UL, "Bob merged his update into epoch 2")
-    check((merged as Received.Commit).uncommitted.isEmpty(), "no cached proposal was left out")
+    ok(merged is Received.Commit && merged.epoch == 2UL, "Bob merged his update into epoch 2")
+    ok((merged as Received.Commit).uncommitted.isEmpty(), "no cached proposal was left out")
     val processed = aliceGroup.process(NOW, update.commit, aliceStore)
-    check(processed is Received.Commit && processed.epoch == 2UL, "Alice processed Bob's update into epoch 2")
-    check(aliceGroup.epochAuthenticator().contentEquals(bobGroup.epochAuthenticator()), "the epoch authenticators match")
+    ok(processed is Received.Commit && processed.epoch == 2UL, "Alice processed Bob's update into epoch 2")
+    ok(aliceGroup.epochAuthenticator().contentEquals(bobGroup.epochAuthenticator()), "the epoch authenticators match")
     val label = "exporter".toByteArray()
-    check(
+    ok(
         aliceGroup.exportSecret(label, ByteArray(0), 32u).contentEquals(bobGroup.exportSecret(label, ByteArray(0), 32u)),
         "the exported secrets match",
     )
 
     // Messages flow in the new epoch, and a repeated commit is refused.
     val after = bobGroup.sendApplication(NOW, "after the update".toByteArray(), ByteArray(0), null, bob, bobStore).message
-    check(applicationData(aliceGroup.process(NOW, after, aliceStore)) == "after the update", "Alice reads Bob's message from epoch 2")
+    ok(applicationData(aliceGroup.process(NOW, after, aliceStore)) == "after the update", "Alice reads Bob's message from epoch 2")
     try {
         aliceGroup.process(NOW, update.commit, aliceStore)
         throw AssertionError("a commit processed twice must fail")
     } catch (e: EmlsException.Check) {
-        check(e.check == "DuplicateCommit", "a repeated commit is a DuplicateCommit check")
+        ok(e.check == "DuplicateCommit", "a repeated commit is a DuplicateCommit check")
     }
-    check(aliceStore.holds(aliceGroup) && bobStore.holds(bobGroup), "each store still holds its group")
+    ok(aliceStore.holds(aliceGroup) && bobStore.holds(bobGroup), "each store still holds its group")
 
     // Bob rotates his signature key in an Update, signed by his old key,
     // with the new leaf signed by a new JDK key; Alice commits it.
     val bobNextKeys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
     val bobNext = JdkEd25519Signer(bobNextKeys.private, bobNextKeys.public.encoded.takeLast(32).toByteArray())
     val rotation = bobGroup.proposeUpdateWithNewKey(NOW, WireFormat.PRIVATE_MESSAGE, bob, bobNext, bobStore)
-    check(aliceGroup.process(NOW, rotation.message, aliceStore) is Received.Proposal, "Alice caches Bob's new key")
+    ok(aliceGroup.process(NOW, rotation.message, aliceStore) is Received.Proposal, "Alice caches Bob's new key")
     val rotated = aliceGroup.commit(NOW, CommitOptions(wireFormat = WireFormat.PUBLIC_MESSAGE), alice, aliceStore)
     aliceGroup.merge(rotated.staged, aliceStore)
     bobGroup.process(NOW, rotated.commit, bobStore)
     val newKey = bobGroup.sendApplication(NOW, "new key".toByteArray(), ByteArray(0), null, bobNext, bobStore).message
-    check(applicationData(aliceGroup.process(NOW, newKey, aliceStore)) == "new key", "Alice reads Bob's message signed by his new key")
-    try {
+    ok(applicationData(aliceGroup.process(NOW, newKey, aliceStore)) == "new key", "Alice reads Bob's message signed by his new key")
+    throws<EmlsException.SignerFailed>("Bob's old key is refused as SignerFailed") {
         bobGroup.sendApplication(NOW, "old key".toByteArray(), ByteArray(0), null, bob, bobStore)
-        throw AssertionError("Bob's old key must no longer sign")
-    } catch (e: EmlsException.SignerFailed) {
-        check(true, "Bob's old key is refused as SignerFailed")
     }
 
     // Alice rotates her key in her own commit.
@@ -240,13 +255,13 @@ fun main() {
     aliceGroup.merge(aliceRotation.staged, aliceStore)
     bobGroup.process(NOW, aliceRotation.commit, bobStore)
     val aliceNew = aliceGroup.sendApplication(NOW, "rotated".toByteArray(), ByteArray(0), null, aliceNext, aliceStore).message
-    check(applicationData(bobGroup.process(NOW, aliceNew, bobStore)) == "rotated", "Bob reads Alice's message signed by her new key")
+    ok(applicationData(bobGroup.process(NOW, aliceNew, bobStore)) == "rotated", "Bob reads Alice's message signed by her new key")
 
     // Under the default policy no past epoch expires by age.
     val writesBefore = aliceStore.events.size
     aliceGroup.expirePastEpochs(NOW + 365UL * 86_400UL, aliceStore)
-    check(aliceStore.events.size == writesBefore, "nothing expires without an age bound")
-    check(aliceStore.holds(aliceGroup) && bobStore.holds(bobGroup), "each store holds its rotated group")
+    ok(aliceStore.events.size == writesBefore, "nothing expires without an age bound")
+    ok(aliceStore.holds(aliceGroup) && bobStore.holds(bobGroup), "each store holds its rotated group")
     aliceNext.close()
 
     aliceGroup.close()

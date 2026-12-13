@@ -276,8 +276,10 @@ impl Group {
     ///
     /// # Errors
     ///
-    /// Returns [`EmlsError::SignerFailed`] if the signer fails or its
-    /// signature does not verify with the member's leaf key.
+    /// Returns [`EmlsError::SignerUnavailable`] if the signer cannot sign
+    /// now (the operation may be retried), and [`EmlsError::SignerFailed`]
+    /// if it fails otherwise or its signature does not verify with the
+    /// member's leaf key.
     pub fn group_info(
         &self,
         include_tree: bool,
@@ -354,8 +356,8 @@ impl Group {
     ///
     /// # Errors
     ///
-    /// Returns [`EmlsError::SignerFailed`] or [`EmlsError::StoreFailed`]
-    /// if a callback fails, [`EmlsError::SignerFailed`] if the signer
+    /// Returns the callbacks' errors (see [`EmlsError`]),
+    /// [`EmlsError::SignerFailed`] if the signer
     /// reports a key other than the member's or, reporting none, returns
     /// a signature that does not verify with it, and [`EmlsError::Check`]
     /// if the group no longer allows sending (`Reinitialized`). The group
@@ -481,24 +483,7 @@ impl Group {
         signer: Arc<dyn Signer>,
         writer: Arc<dyn ChangeWriter>,
     ) -> Result<SentProposal, EmlsError> {
-        let env = self.env(now);
-        let mut group = lock(&self.inner);
-        let step = group.frame_update(
-            &env,
-            &mut OsRandom,
-            LeafChange::default(),
-            wire_format.into(),
-            Vec::new(),
-        )?;
-        let unsigned = drive(step, &env, &*signer)?;
-        Self::sent_proposal(Self::sign_and_send(
-            &mut group,
-            &env,
-            unsigned,
-            CorePadding::NONE,
-            &*signer,
-            &*writer,
-        )?)
+        self.propose_update_rotating(now, wire_format, &*signer, None, &*writer)
     }
 
     /// Proposes a new leaf with a new signature key, that of `new_signer`
@@ -522,27 +507,13 @@ impl Group {
         writer: Arc<dyn ChangeWriter>,
     ) -> Result<SentProposal, EmlsError> {
         let new_key = reported_key(&*new_signer)?;
-        let env = self.env(now);
-        let mut group = lock(&self.inner);
-        let step = group.frame_update(
-            &env,
-            &mut OsRandom,
-            LeafChange {
-                signature_key: Some(new_key.clone()),
-                ..LeafChange::default()
-            },
-            wire_format.into(),
-            Vec::new(),
-        )?;
-        let unsigned = drive_rotating(step, &env, &*signer, Some((&new_key, &*new_signer)))?;
-        Self::sent_proposal(Self::sign_and_send(
-            &mut group,
-            &env,
-            unsigned,
-            CorePadding::NONE,
+        self.propose_update_rotating(
+            now,
+            wire_format,
             &*signer,
+            Some((new_key, &*new_signer)),
             &*writer,
-        )?)
+        )
     }
 
     /// Creates and stages a commit as [`Self::commit`] does, rotating
@@ -645,7 +616,8 @@ impl Group {
     /// it adds or this member's new leaf in the commit's path, for example
     /// because its certificate has expired,
     /// [`EmlsError::InvalidArgument`] for an entry of `options.add` that is
-    /// not a KeyPackage, and the callbacks' errors. The group is then
+    /// not a KeyPackage, and the callbacks' errors (see [`EmlsError`]). The
+    /// group is then
     /// unchanged.
     pub fn commit(
         &self,
@@ -701,6 +673,39 @@ impl Group {
 }
 
 impl Group {
+    /// Proposes an update of this member's leaf, signing with `signer`
+    /// and, given `rotation`, putting its key in the new leaf and signing
+    /// that leaf with its signer.
+    ///
+    /// # Errors
+    ///
+    /// Returns as [`Self::propose_update`] does.
+    fn propose_update_rotating(
+        &self,
+        now: u64,
+        wire_format: WireFormat,
+        signer: &dyn Signer,
+        rotation: Option<(Vec<u8>, &dyn Signer)>,
+        writer: &dyn ChangeWriter,
+    ) -> Result<SentProposal, EmlsError> {
+        let env = self.env(now);
+        let mut group = lock(&self.inner);
+        let leaf = LeafChange {
+            signature_key: rotation.as_ref().map(|(key, _)| key.clone()),
+            ..LeafChange::default()
+        };
+        let step = group.frame_update(&env, &mut OsRandom, leaf, wire_format.into(), Vec::new())?;
+        let rotation = rotation.as_ref().map(|(key, new)| (key.as_slice(), *new));
+        let unsigned = drive_rotating(step, &env, signer, rotation)?;
+        Self::sent_proposal(Self::sign_and_send(
+            &mut group,
+            &env,
+            unsigned,
+            CorePadding::NONE,
+            signer,
+            writer,
+        )?)
+    }
     /// Creates and stages a commit of `options`, rotating the member's
     /// signature key to the key `rotation` names, whose signer signs the
     /// new leaf and the Welcome's GroupInfo; see [`Self::commit`] and
@@ -789,8 +794,9 @@ impl Group {
 ///
 /// # Errors
 ///
-/// Returns [`EmlsError::SignerFailed`] if the signer fails, and
-/// [`EmlsError::InvalidArgument`] if it reports no key.
+/// Returns [`EmlsError::SignerUnavailable`] or [`EmlsError::SignerFailed`]
+/// if the signer fails, and [`EmlsError::InvalidArgument`] if it reports
+/// no key.
 fn reported_key(signer: &dyn Signer) -> Result<Vec<u8>, EmlsError> {
     signer
         .public_key()
@@ -963,7 +969,7 @@ pub struct SentApplication {
     /// The generation of the member's application ratchet key that
     /// protected it: from 0 in each epoch, one per message. With the epoch
     /// and the member's leaf it identifies the message, as receivers'
-    /// [`Received::Application`](crate::Received::Application) reports it.
+    /// [`Received::Application`] reports it.
     pub generation: u32,
 }
 

@@ -386,3 +386,92 @@ test("a rejection's message carries the cause emls gave", async () => {
     return true;
   });
 });
+
+/**
+ * A minimal stand-in for the browser's `indexedDB`, enough for
+ * `indexedDBBackend`: one database of one object store in memory. It
+ * records the options of every transaction in `transactions`, counts the
+ * opens in `opens`, and fails the next open while `failOpen` is set.
+ */
+function fakeIndexedDB() {
+  const fake = { transactions: [], opens: 0, failOpen: false, connections: [] };
+  const records = new Map();
+  const later = (f) => setTimeout(f, 0);
+  const request = (result) => {
+    const r = { result };
+    later(() => r.onsuccess?.());
+    return r;
+  };
+  fake.open = () => {
+    fake.opens += 1;
+    const r = {};
+    later(() => {
+      if (fake.failOpen) {
+        r.error = new Error("the database cannot be opened");
+        return r.onerror?.();
+      }
+      const db = {
+        objectStoreNames: { contains: () => true },
+        createObjectStore: () => {},
+        close: () => {},
+        transaction: (_store, mode, options) => {
+          fake.transactions.push({ mode, options });
+          const tx = {};
+          tx.objectStore = () => ({
+            get: (k) => request(records.get(String(k))),
+            getAll: () => request([...records.values()].map(([, v]) => v)),
+            getAllKeys: () => request([...records.values()].map(([k]) => k)),
+            put: (v, k) => records.set(typeof k === "string" ? k : Buffer.from(k).toString("hex"), [k, v]),
+            delete: (k) => records.delete(Buffer.from(k).toString("hex")),
+          });
+          later(() => later(() => tx.oncomplete?.()));
+          return tx;
+        },
+      };
+      fake.connections.push(db);
+      r.result = db;
+      r.onsuccess?.();
+    });
+    return r;
+  };
+  return fake;
+}
+
+test("IndexedDB writes are durable before an operation's result is shown", async () => {
+  const fake = fakeIndexedDB();
+  globalThis.indexedDB = fake;
+  try {
+    const backend = (await polyfill()).indexedDBBackend("durable");
+    await backend.apply([[new Uint8Array([1]), new Uint8Array([2])]]);
+    const writes = fake.transactions.filter((t) => t.mode === "readwrite");
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].options, { durability: "strict" });
+  } finally {
+    delete globalThis.indexedDB;
+  }
+});
+
+test("IndexedDB is opened again after a failed open or a closed connection", async () => {
+  const fake = fakeIndexedDB();
+  globalThis.indexedDB = fake;
+  try {
+    const backend = (await polyfill()).indexedDBBackend("reopen");
+    fake.failOpen = true;
+    await assert.rejects(backend.load(), /cannot be opened/);
+    fake.failOpen = false;
+    await backend.load();
+    assert.equal(fake.opens, 2, "the failed open is not kept");
+    await backend.load();
+    assert.equal(fake.opens, 2, "a working connection is kept");
+    // The browser closes the connection, as when site data is cleared.
+    fake.connections.at(-1).onclose();
+    await backend.load();
+    assert.equal(fake.opens, 3, "a closed connection is replaced");
+    // Another script upgrades or deletes the database.
+    fake.connections.at(-1).onversionchange();
+    await backend.load();
+    assert.equal(fake.opens, 4, "a connection asked to close is replaced");
+  } finally {
+    delete globalThis.indexedDB;
+  }
+});
