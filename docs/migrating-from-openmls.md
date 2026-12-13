@@ -8,7 +8,7 @@ behave differently.
 It compares **OpenMLS 0.9.2** (with `openmls_rust_crypto` 0.6.0,
 `openmls_basic_credential` 0.6.0 and `openmls_memory_storage` 0.6.0), the
 release emls’s interoperability tests and benchmarks run against, with
-emls 0.1.0. OpenMLS 0.10 is in release candidates (0.10.0-rc.2 at the
+emls 0.2.0. OpenMLS 0.10 is in release candidates (0.10.0-rc.2 at the
 time of writing) and fixes some of the behaviour differences below;
 others may change. Check them against the release you use.
 
@@ -49,9 +49,9 @@ openmls_basic_credential = "0.6"
 openmls_memory_storage = "0.6"
 
 # emls
-emls = "0.1"
-emls-crypto-rustcrypto = "0.1"
-emls-driver = "0.1" # optional: persistence through your own async store
+emls = "0.2"
+emls-crypto-rustcrypto = "0.2"
+emls-driver = "0.2" # optional: persistence through your own async store
 ```
 
 What changes in your code:

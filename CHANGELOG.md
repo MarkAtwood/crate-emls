@@ -6,8 +6,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-The next release is 0.2.0, for every crate together: it breaks
-`EpochCheck`.
+## [0.2.0] - 2026-12-13
+
+Every crate moves to 0.2.0 together: the release breaks `EpochCheck`.
 
 ### Added
 
@@ -393,5 +394,6 @@ audited. What follows is what it contains.
 - Benchmarks against OpenMLS and mls-rs, in time, CPU instructions,
   memory and storage.
 
-[Unreleased]: https://github.com/MarkAtwood/crate-emls/compare/2a1307c...main
+[Unreleased]: https://github.com/MarkAtwood/crate-emls/compare/v0.2.0...main
+[0.2.0]: https://github.com/MarkAtwood/crate-emls/compare/2a1307c...v0.2.0
 [0.1.0]: https://github.com/MarkAtwood/crate-emls/commit/2a1307c

@@ -9,8 +9,8 @@ versions.
 
 ```toml
 [dependencies]
-emls = "0.1"
-emls-crypto-rustcrypto = "0.1" # a crypto backend: every RFC 9420 suite
+emls = "0.2"
+emls-crypto-rustcrypto = "0.2" # a crypto backend: every RFC 9420 suite
 getrandom = { version = "0.4", features = ["sys_rng"] } # or bring your own randomness
 ```
 
