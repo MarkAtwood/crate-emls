@@ -27,7 +27,7 @@ use emls_extensions::{
 };
 
 use crate::Error;
-use crate::run::Full;
+use crate::run::{Full, RunAbort, RunExtension, check_extensions};
 
 /// The commit-reveal component's ID: the draft's private-use value until
 /// IANA assigns one.
@@ -35,6 +35,9 @@ pub const COMMIT_REVEAL: ComponentId = ComponentId(0xF0B1);
 
 /// The label of a participant's signature over its commitment.
 const COMMITMENT_LABEL: &[u8] = b"run commitment";
+
+/// The label a sender signs an open or an abort with.
+const SENDER_LABEL: &[u8] = b"run sender";
 
 /// Returns the commit-reveal component, for [`emls_extensions::register`].
 #[must_use]
@@ -74,6 +77,8 @@ pub struct RunState {
     /// The deadline, in seconds since the Unix epoch, after which the run
     /// may be aborted.
     pub deadline: u64,
+    /// The run's extensions, as the opener set them.
+    pub extensions: Vec<RunExtension>,
     /// The participants, by increasing leaf index.
     pub participants: Vec<RunParticipant>,
 }
@@ -153,6 +158,8 @@ impl RunList {
 /// The parameters of a new run (`RunOpen`).
 #[derive(Debug, Clone, PartialEq, Eq, emls_codec::Encode, emls_codec::Decode)]
 pub struct RunOpen {
+    /// The leaf of the member opening the run, which signs it.
+    pub sender: u32,
     /// What the run decides, in the application's format. Each
     /// participant checks it before committing.
     pub context: Bytes,
@@ -163,6 +170,11 @@ pub struct RunOpen {
     pub max_value_length: u32,
     /// The deadline, in seconds since the Unix epoch.
     pub deadline: u64,
+    /// The run's extensions. A member refuses an open that carries one,
+    /// because no extension type is defined.
+    pub extensions: Vec<RunExtension>,
+    /// The sender's signature over [`open_content`].
+    pub signature: Bytes,
 }
 
 /// A participant's signed commitment (`RunCommitment`).
@@ -216,9 +228,8 @@ pub enum RunUpdate {
     Abort {
         /// The run.
         run_id: Bytes,
-        /// Signed evidence that the deadline has passed; empty to rely on
-        /// members' clocks.
-        time_proof: Bytes,
+        /// The signed abort.
+        abort: RunAbort,
     },
 }
 
@@ -265,7 +276,7 @@ impl Encode for RunUpdate {
             Self::Open { open, .. } => open.encode(w),
             Self::Commit { commitments, .. } => commitments.encode(w),
             Self::Reveal { reveals, .. } => reveals.encode(w),
-            Self::Abort { time_proof, .. } => w.opaque(time_proof),
+            Self::Abort { abort, .. } => abort.encode(w),
         }
     }
 }
@@ -289,7 +300,7 @@ impl Decode for RunUpdate {
             },
             4 => Self::Abort {
                 run_id,
-                time_proof: r.opaque()?.to_vec(),
+                abort: RunAbort::decode(r)?,
             },
             _ => return Err(r.invalid("RunOperation")),
         })
@@ -326,6 +337,97 @@ struct RunCommitmentTbs<'a> {
     leaf_index: u32,
     /// The commitment.
     commitment: &'a [u8],
+}
+
+/// The fields of a [`RunOpen`] that its signature covers: everything
+/// between `sender` and `signature`.
+#[derive(emls_codec::Encode)]
+struct RunOpenData<'a> {
+    /// What the run decides.
+    context: &'a [u8],
+    /// The participants' leaves, as the open listed them.
+    participants: &'a Vec<u32>,
+    /// The longest value a participant may reveal.
+    max_value_length: u32,
+    /// The deadline.
+    deadline: u64,
+    /// The run's extensions.
+    extensions: &'a Vec<RunExtension>,
+}
+
+/// Returns the content the member at `sender` signs, with its leaf
+/// signature key, for an open or an abort of `run_id` in group `group_id`
+/// sent in `epoch`: the content of `SafeSignWithLabel` with the label
+/// `"run sender"`.
+///
+/// `operation` is 1 for an open and 4 for an abort; `data` is the body
+/// each covers. Prefer [`open_content`] and [`abort_content`], which
+/// build both from the operation itself.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::InvalidLength`] if an input is too long to
+/// encode.
+fn sender_content(
+    group_id: &[u8],
+    run_id: &[u8],
+    epoch: u64,
+    sender: u32,
+    operation: u8,
+    data: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let tbs = crate::run::SenderTbs {
+        group_id,
+        run_id,
+        epoch,
+        sender,
+        operation,
+        data,
+    }
+    .to_bytes()
+    .map_err(|_| CryptoError::InvalidLength)?;
+    emls_extensions::safe::safe_sign_content(COMMIT_REVEAL, SENDER_LABEL, &tbs)
+}
+
+/// Returns the content the opener of `run_id` signs for `open`, in group
+/// `group_id` and epoch `epoch`.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::InvalidLength`] if an input is too long to
+/// encode.
+pub fn open_content(
+    group_id: &[u8],
+    run_id: &[u8],
+    epoch: u64,
+    open: &RunOpen,
+) -> Result<Vec<u8>, CryptoError> {
+    let data = RunOpenData {
+        context: &open.context,
+        participants: &open.participants,
+        max_value_length: open.max_value_length,
+        deadline: open.deadline,
+        extensions: &open.extensions,
+    }
+    .to_bytes()
+    .map_err(|_| CryptoError::InvalidLength)?;
+    sender_content(group_id, run_id, epoch, open.sender, 1, &data)
+}
+
+/// Returns the content the member aborting `run_id` signs for `abort`, in
+/// group `group_id` and epoch `epoch`.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::InvalidLength`] if an input is too long to
+/// encode.
+pub fn abort_content(
+    group_id: &[u8],
+    run_id: &[u8],
+    epoch: u64,
+    abort: &RunAbort,
+) -> Result<Vec<u8>, CryptoError> {
+    sender_content(group_id, run_id, epoch, abort.sender, 4, &abort.time_proof)
 }
 
 /// Returns a fresh nonce of `Nh` bytes for a run. Use a new one for every
@@ -612,8 +714,8 @@ fn apply(
             emls_codec::decode_exact(update).map_err(|_| "a malformed RunUpdate")?;
         match update {
             RunUpdate::Open { run_id, open } => {
-                list.runs
-                    .push(open_run(list, *sender, run_id, open, before)?);
+                let run = open_run(list, *sender, run_id, open, before, full)?;
+                list.runs.push(run);
             }
             RunUpdate::Commit {
                 run_id,
@@ -643,10 +745,20 @@ fn apply(
                     }
                 }
             }
-            RunUpdate::Abort { run_id, time_proof } => {
+            RunUpdate::Abort { run_id, abort } => {
                 let i = list.position(&run_id)?;
-                crate::run::check_time_proof(&time_proof)?;
+                crate::run::check_time_proof(&abort.time_proof)?;
+                crate::run::check_sender(*sender, abort.sender)?;
                 if let Some(f) = full {
+                    let content = abort_content(f.group_id, &run_id, before.context.epoch, &abort)
+                        .map_err(|_| "an abort too long to sign")?;
+                    crate::run::verify_sender(
+                        f.ops,
+                        before,
+                        abort.sender,
+                        &content,
+                        &abort.signature,
+                    )?;
                     f.check_deadline(list.runs[i].deadline)?;
                 }
                 let run = list.runs.remove(i);
@@ -673,9 +785,20 @@ fn open_run(
     run_id: Bytes,
     open: RunOpen,
     before: &Before<'_>,
+    full: Option<Full<'_>>,
 ) -> Result<RunState, Refusal> {
     if list.run(&run_id).is_some() {
         return Err("a run ID already in use".into());
+    }
+    if list.runs.len() >= crate::run::DEFAULT_MAX_RUNS {
+        return Err("more concurrent runs than the bound allows".into());
+    }
+    check_extensions(&open.extensions)?;
+    crate::run::check_sender(sender, open.sender)?;
+    if let Some(f) = full {
+        let content = open_content(f.group_id, &run_id, before.context.epoch, &open)
+            .map_err(|_| "an open too long to sign")?;
+        crate::run::verify_sender(f.ops, before, open.sender, &content, &open.signature)?;
     }
     let participants = crate::run::participants(sender, open.participants, before)?
         .into_iter()
@@ -693,6 +816,7 @@ fn open_run(
         context: open.context,
         max_value_length: open.max_value_length,
         deadline: open.deadline,
+        extensions: open.extensions,
         participants,
     })
 }

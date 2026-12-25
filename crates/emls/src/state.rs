@@ -1391,6 +1391,28 @@ impl GroupState {
         self.proposals.iter()
     }
 
+    /// Returns the cached proposals of the current epoch, with their
+    /// references, in the order they arrived: the lowest
+    /// [`arrival`](CachedProposal::arrival) first. Proposals stored by a
+    /// part format before arrival numbers existed all have 0, and are
+    /// ordered by reference among themselves.
+    pub fn proposals_in_arrival_order(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&ProposalRef, &CachedProposal)> + '_ {
+        let mut proposals: Vec<_> = self.proposals.iter().collect();
+        proposals.sort_unstable_by(|(a_ref, a), (b_ref, b)| {
+            a.arrival.cmp(&b.arrival).then_with(|| a_ref.cmp(b_ref))
+        });
+        proposals.into_iter()
+    }
+
+    /// Returns [`Self::proposals_in_arrival_order`].
+    pub fn proposals_by_arrival(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&ProposalRef, &CachedProposal)> + '_ {
+        self.proposals_in_arrival_order()
+    }
+
     /// Returns the cached proposal with reference `reference`, if any.
     #[must_use]
     pub fn proposal(&self, reference: &[u8]) -> Option<&CachedProposal> {

@@ -13,7 +13,8 @@ mod common;
 use alloc::collections::BTreeMap;
 use common::{Member, commit, create, credential, deliver, group_info, key_package, ops, propose};
 use emls::group::{
-    CommitOptions, ExternalJoinParams, Group, JoinInput, NoPsks, Received, StagedCommit,
+    CachedProposalMode, CommitOptions, ExternalJoinParams, Group, JoinInput, NoPsks, Received,
+    StagedCommit,
 };
 use emls::hub::HubGroup;
 use emls::messages::{
@@ -228,8 +229,8 @@ fn a_third_member_by_value_is_refused_both_ways() {
 }
 
 /// An Add cached before the cap was set: a commit naming it by reference
-/// is refused, and the capped member's own commit leaves it out as
-/// skipped.
+/// is refused, the capped member's own default commit leaves it out as
+/// skipped, and its all-or-fail commit refuses the whole list.
 #[test]
 fn a_cached_add_is_refused_by_reference_and_skipped_when_committing() {
     let registry = Registry::new();
@@ -253,6 +254,18 @@ fn a_cached_add_is_refused_by_reference_and_skipped_when_committing() {
 
     let out = make_commit(&env, rng, &bob, CommitOptions::default()).expect("Bob sets no cap");
     refuses(&env, &mut alice, &out.message);
+
+    let all_or_error = make_commit(
+        &env,
+        rng,
+        &alice,
+        CommitOptions {
+            cached_proposal_mode: CachedProposalMode::AllOrError,
+            ..CommitOptions::default()
+        },
+    )
+    .expect_err("one invalid cached Add fails the whole Commit");
+    assert_eq!(all_or_error, REFUSED);
 
     let own = make_commit(&env, rng, &alice, CommitOptions::default()).expect("commits");
     assert_eq!(own.skipped, [reference]);
@@ -404,6 +417,7 @@ fn join_external(
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )?;

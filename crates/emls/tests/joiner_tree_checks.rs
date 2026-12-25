@@ -195,6 +195,7 @@ fn external_joiners_and_hubs_check_parent_hashes() {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &NoPsks,
         )
@@ -301,6 +302,7 @@ fn joiners_check_leaves_against_required_capabilities() {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &NoPsks,
         )
@@ -421,6 +423,7 @@ fn a_chain_through_a_blank_node_needs_its_unmerged_leaves() {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &NoPsks,
         )

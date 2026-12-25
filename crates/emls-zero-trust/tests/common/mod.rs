@@ -39,6 +39,7 @@ pub(crate) const GROUP_ID: &[u8] = b"zero-trust";
 pub(crate) const COMPONENTS: &[ComponentId] = &[
     emls_zero_trust::commit_reveal::COMMIT_REVEAL,
     emls_zero_trust::pk_run::PUBLIC_KEY_RUN,
+    emls_zero_trust::standing::STANDING_VALUE,
 ];
 
 /// The longest lifetime the default policy admits, from the Unix epoch on.
@@ -79,6 +80,7 @@ pub(crate) fn registry_with(profiles: Vec<Arc<dyn Profile>>) -> Registry {
         [
             emls_zero_trust::commit_reveal::component(),
             emls_zero_trust::pk_run::component(profiles),
+            emls_zero_trust::standing::component(),
         ],
     );
     registry
@@ -191,6 +193,51 @@ impl Member {
         seal(ops(), GROUP_ID, &run, self.leaf(), nonce, body).expect("encodes")
     }
 
+    /// The standing values as the member holds them.
+    pub(crate) fn values(&self) -> emls_zero_trust::standing::StandingValueList {
+        emls_zero_trust::standing::StandingValueList::from_extensions(
+            &self.group.state().context().extensions,
+        )
+        .expect("decodes")
+    }
+
+    /// One standing value as the member holds it.
+    pub(crate) fn value(
+        &self,
+        owner: u32,
+        label: &[u8],
+    ) -> Option<emls_zero_trust::standing::StandingValue> {
+        self.values().value(owner, label).cloned()
+    }
+
+    /// A signed update of the value `(owner, label)`, from this member,
+    /// replacing `prior` with `next`.
+    ///
+    /// The caller gives both commitments because the signature covers
+    /// them: a create leaves `start()`, a reveal and a settle leave what
+    /// they found, and the two increments say what they leave.
+    pub(crate) fn st_update(
+        &self,
+        owner: u32,
+        label: &[u8],
+        body: emls_zero_trust::standing::StandingBody,
+        prior: &[u8; 32],
+        next: &[u8; 32],
+    ) -> Proposal {
+        let mut update = emls_zero_trust::standing::StandingUpdate {
+            sender: self.leaf(),
+            owner,
+            label: label.to_vec(),
+            body,
+            signature: Vec::new(),
+        };
+        let content =
+            emls_zero_trust::standing::update_content(GROUP_ID, self.epoch(), &update, prior, next)
+                .expect("encodes");
+        update.signature = self.sign(&content);
+        update.proposal().expect("encodes")
+    }
+
     /// Commit-reveal run `run_id` as the member holds it.
     pub(crate) fn cr_run(&self, run_id: &[u8]) -> RunState {
         RunList::from_extensions(&self.group.state().context().extensions)
@@ -203,6 +250,83 @@ impl Member {
     /// The member's leaf index.
     pub(crate) fn leaf(&self) -> u32 {
         self.group.own_leaf().0
+    }
+
+    /// The epoch the member is in, which is the epoch a proposal it sends
+    /// now is sent in.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.group.state().context().epoch
+    }
+
+    /// A signed open of commit-reveal run `run_id`, from this member.
+    ///
+    /// Sets `sender` and `signature`, so a caller leaves both at whatever
+    /// a struct literal needs to compile. Call it in the epoch the commit
+    /// carrying the open is sent in, since that epoch is signed.
+    pub(crate) fn cr_open(
+        &self,
+        run_id: &[u8],
+        mut open: emls_zero_trust::commit_reveal::RunOpen,
+    ) -> emls_zero_trust::commit_reveal::RunOpen {
+        open.sender = self.leaf();
+        let content =
+            emls_zero_trust::commit_reveal::open_content(GROUP_ID, run_id, self.epoch(), &open)
+                .expect("encodes");
+        open.signature = self.sign(&content);
+        open
+    }
+
+    /// A signed abort of commit-reveal run `run_id`, from this member,
+    /// signed for the epoch the member is in.
+    pub(crate) fn cr_abort(
+        &self,
+        run_id: &[u8],
+        time_proof: &[u8],
+    ) -> emls_zero_trust::run::RunAbort {
+        let mut abort = emls_zero_trust::run::RunAbort {
+            sender: self.leaf(),
+            time_proof: time_proof.to_vec(),
+            signature: Vec::new(),
+        };
+        let content =
+            emls_zero_trust::commit_reveal::abort_content(GROUP_ID, run_id, self.epoch(), &abort)
+                .expect("encodes");
+        abort.signature = self.sign(&content);
+        abort
+    }
+
+    /// A signed open of public key run `run_id`, from this member.
+    ///
+    /// Sets `sender` and `signature`, as [`Member::cr_open`] does.
+    pub(crate) fn pk_open(
+        &self,
+        run_id: &[u8],
+        mut open: emls_zero_trust::pk_run::PkOpen,
+    ) -> emls_zero_trust::pk_run::PkOpen {
+        open.sender = self.leaf();
+        let content = emls_zero_trust::pk_run::open_content(GROUP_ID, run_id, self.epoch(), &open)
+            .expect("encodes");
+        open.signature = self.sign(&content);
+        open
+    }
+
+    /// A signed abort of public key run `run_id`, from this member,
+    /// signed for the epoch the member is in.
+    pub(crate) fn pk_abort(
+        &self,
+        run_id: &[u8],
+        time_proof: &[u8],
+    ) -> emls_zero_trust::run::RunAbort {
+        let mut abort = emls_zero_trust::run::RunAbort {
+            sender: self.leaf(),
+            time_proof: time_proof.to_vec(),
+            signature: Vec::new(),
+        };
+        let content =
+            emls_zero_trust::pk_run::abort_content(GROUP_ID, run_id, self.epoch(), &abort)
+                .expect("encodes");
+        abort.signature = self.sign(&content);
+        abort
     }
 }
 
@@ -453,13 +577,19 @@ pub(crate) fn open_pk(
 ) {
     let open = emls_zero_trust::pk_run::PkUpdate::Open {
         run_id: run_id.to_vec(),
-        open: emls_zero_trust::pk_run::PkOpen {
-            profile,
-            context: b"test run".to_vec(),
-            participants: vec![],
-            parameters,
-            deadline: 1000,
-        },
+        open: members[0].pk_open(
+            run_id,
+            emls_zero_trust::pk_run::PkOpen {
+                sender: 0,
+                profile,
+                context: b"test run".to_vec(),
+                participants: vec![],
+                parameters,
+                deadline: 1000,
+                extensions: vec![],
+                signature: vec![],
+            },
+        ),
     };
     commit_all(
         env,

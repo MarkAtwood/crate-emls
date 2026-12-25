@@ -556,6 +556,7 @@ impl Emls {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &NoPsks,
         )?;
@@ -859,6 +860,7 @@ fn external_joins_both_ways() {
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )
@@ -1688,5 +1690,60 @@ fn tmcmls_stops_sending_after_reinit() {
     assert!(
         sent.is_err(),
         "Alice sends application data in the reinitialized group"
+    );
+}
+
+/// The signed bytes' content: the `LeafNodeTBS` the label covers.
+const COFACTOR_CONTENT: &str = "61206c656166206e6f64652074686174206576657279206d656d6265722068617320746f206a75646765207468652073616d6520776179";
+/// An honest Ed25519 key plus a point of order 8.
+const COFACTOR_KEY: &str = "5e3c61e750df5f4b2c2d91c167ef3f6c5636c71b5cdc5e117920f6b9c33d9780";
+/// A signature the cofactored equation accepts and the cofactorless one refuses.
+const COFACTOR_SIG: &str = "3d4144cb3bf171aff24675965046e551e7e9a75158b190f999ef0ec30ad5db698be087e9b8ec07746b750375184ed095ee4ea88a9fcd12763200ccab7d956504";
+
+/// An ordinary key and signature over the same content, as a control.
+const HONEST_KEY: &str = "4471ea141f5bf5fbff2979eef4542b3ef8256f036256e2528497de6e19bc319f";
+/// The control's signature, which every implementation accepts.
+const HONEST_SIG: &str = "aa3410a20115b22168bcd55263c36b57a5bceb9a8caf62562f8ff870cbea635331d7288a11bab6f7364a087805c28bcbd556a3528b74cded16b1d4e09725c204";
+
+/// Which Ed25519 verification equation tmc/mls uses.
+///
+/// RFC 8032 §5.1.7 permits the cofactored equation `[8][S]B = [8]R +
+/// [8][k]A` or the cofactorless one `[S]B = R + [k]A`. They differ only
+/// when the difference is a small-order point other than the identity,
+/// which no honest signer produces: the key is an honest key plus a
+/// point `T` of order 8, and `S` is computed for it, so the difference
+/// is `-[k]T`. RFC 9420 names no rule, so members that disagree split,
+/// which is the MLS list thread "Signature verification can split an
+/// MLS group" (Ronald Peters, 2026-11-24).
+///
+/// emls refuses this signature and Bouncy Castle accepts it. This
+/// records where tmc/mls falls, so that which behaviour is the common
+/// one is settled by measurement rather than by reading.
+#[test]
+fn tmc_refuses_the_torsion_signature() {
+    let mut tmc = Tmc::start();
+    // A control first: an ordinary signature over the same content,
+    // which every implementation accepts. Without it a "false" below
+    // could mean a mis-built request rather than a judgement.
+    assert_eq!(
+        tmc.ask(&format!(
+            "verify-label {} {HONEST_KEY} LeafNodeTBS {COFACTOR_CONTENT} {HONEST_SIG}",
+            SUITE.0
+        ))
+        .first()
+        .map(String::as_str),
+        Some("true"),
+        "the control signature must verify, or the request is malformed"
+    );
+
+    let reply = tmc.ask(&format!(
+        "verify-label {} {COFACTOR_KEY} LeafNodeTBS {COFACTOR_CONTENT} {COFACTOR_SIG}",
+        SUITE.0
+    ));
+    let accepted = reply.first().map(String::as_str) == Some("true");
+    println!("tmc/mls accepts the torsion signature: {accepted}");
+    assert!(
+        !accepted,
+        "tmc/mls accepted it, so it verifies cofactored and lands opposite emls"
     );
 }

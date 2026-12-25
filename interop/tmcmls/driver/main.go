@@ -426,6 +426,30 @@ func run(w []string) ([]string, error) {
 		}
 		return nil, nil
 	}
+	if command == "verify-label" {
+		// VerifyWithLabel (RFC 9420 section 5.1.2) with no client and no
+		// group, so that a signature implementations may judge
+		// differently can be put to each in isolation. tmc/mls prepends
+		// "MLS 1.0 " itself, so the label arrives without it.
+		n, err := strconv.ParseUint(w[1], 10, 16)
+		if err != nil {
+			return nil, err
+		}
+		pub, err := hex.DecodeString(w[2])
+		if err != nil {
+			return nil, err
+		}
+		content, err := hex.DecodeString(w[4])
+		if err != nil {
+			return nil, err
+		}
+		sig, err := hex.DecodeString(w[5])
+		if err != nil {
+			return nil, err
+		}
+		ok := mls.CipherSuite(n).VerifyWithLabel(pub, w[3], content, sig) == nil
+		return []string{strconv.FormatBool(ok)}, nil
+	}
 	name, err := word(w, 1)
 	if err != nil {
 		return nil, err

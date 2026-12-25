@@ -24,20 +24,37 @@ const RUN: &[u8] = b"run 1";
 /// The deadline every test's run has.
 const DEADLINE: u64 = 1000;
 
-/// An open update for [`RUN`] over `participants` (empty for all), with
-/// values up to 8 bytes.
-fn open(participants: Vec<u32>) -> Proposal {
-    RunUpdate::Open {
-        run_id: RUN.to_vec(),
-        open: RunOpen {
+/// An open of [`RUN`] over `participants` (empty for all), with values up
+/// to 8 bytes, signed by `m`.
+fn open_signed(m: &Member, participants: Vec<u32>) -> RunOpen {
+    m.cr_open(
+        RUN,
+        RunOpen {
+            sender: 0,
             context: b"who presents first".to_vec(),
             participants,
             max_value_length: 8,
             deadline: DEADLINE,
+            extensions: vec![],
+            signature: vec![],
         },
+    )
+}
+
+/// The proposal that carries `open` for [`RUN`].
+fn open_proposal(open: RunOpen) -> Proposal {
+    RunUpdate::Open {
+        run_id: RUN.to_vec(),
+        open,
     }
     .proposal()
     .expect("encodes")
+}
+
+/// An open update for [`RUN`] over `participants` (empty for all), signed
+/// by `m`, which must be the member that sends the commit carrying it.
+fn open(m: &Member, participants: Vec<u32>) -> Proposal {
+    open_proposal(open_signed(m, participants))
 }
 
 /// A participant's secret input: its nonce and value.
@@ -101,10 +118,10 @@ fn reveals(reveals: Vec<RunReveal>) -> Proposal {
 }
 
 /// An abort update for [`RUN`], with `time_proof`.
-fn abort(time_proof: &[u8]) -> Proposal {
+fn abort(m: &Member, time_proof: &[u8]) -> Proposal {
     RunUpdate::Abort {
         run_id: RUN.to_vec(),
-        time_proof: time_proof.to_vec(),
+        abort: m.cr_abort(RUN, time_proof),
     }
     .proposal()
     .expect("encodes")
@@ -119,7 +136,8 @@ fn runs(m: &Member) -> RunList {
 /// committed but not revealed if `seal`.
 fn running(env: &emls::Env<'_>, rng: &mut TestRng, seal: bool) -> (Vec<Member>, Vec<Input>) {
     let mut members = group(env, rng, 3, context_extensions(&[]));
-    commit_all(env, rng, &mut members, 0, vec![open(vec![])]).expect("opens");
+    let p = open(&members[0], vec![]);
+    commit_all(env, rng, &mut members, 0, vec![p]).expect("opens");
     let inputs: Vec<Input> = [&b"rock"[..], b"paper", b"scissors"]
         .iter()
         .map(|v| Input::new(rng, v))
@@ -284,18 +302,12 @@ fn opening_rules() {
         (vec![0, 7], "a participant that is not a member"),
         (vec![2], "a run with fewer than two participants"),
     ] {
-        assert_eq!(
-            refusal(commit(&env, rng, m, vec![open(participants)])),
-            reason
-        );
+        let p = open(m, participants);
+        assert_eq!(refusal(commit(&env, rng, m, vec![p])), reason);
     }
+    let two = vec![open(m, vec![0, 1]), open(m, vec![1, 2])];
     assert_eq!(
-        refusal(commit(
-            &env,
-            rng,
-            m,
-            vec![open(vec![0, 1]), open(vec![1, 2])]
-        )),
+        refusal(commit(&env, rng, m, two)),
         "a run ID already in use"
     );
 }
@@ -347,16 +359,21 @@ fn aborts_wait_for_the_deadline_and_blame_who_held_up_the_run() {
     let (mut members, inputs) = running(&early, rng, false);
     let first = vec![inputs[0].commitment(&members[0])];
     commit_all(&early, rng, &mut members, 0, vec![commits(first)]).expect("commits");
+    // Built after the commit above, so each is signed for the epoch the
+    // commit carrying it is sent in.
+    let early_abort = abort(&members[0], b"");
+    let proof_abort = abort(&members[0], b"proof");
     assert_eq!(
-        refusal(commit(&early, rng, &mut members[0], vec![abort(b"")])),
+        refusal(commit(&early, rng, &mut members[0], vec![early_abort])),
         "an abort before the run's deadline"
     );
     assert_eq!(
-        refusal(commit(&late, rng, &mut members[0], vec![abort(b"proof")])),
+        refusal(commit(&late, rng, &mut members[0], vec![proof_abort])),
         "an abort with a time proof, which is not supported"
     );
     let snapshot = Snapshot::of(&members[1]);
-    let proposals = commit_all(&late, rng, &mut members, 0, vec![abort(b"")]).expect("aborts");
+    let plain = abort(&members[0], b"");
+    let proposals = commit_all(&late, rng, &mut members, 0, vec![plain]).expect("aborts");
     let found = outcomes(ops(), &snapshot.before(), &proposals, DEADLINE + 1).expect("valid");
     assert_eq!(
         found,
@@ -451,6 +468,7 @@ fn completed(seed: u64) -> Completed {
         context: vec![],
         max_value_length: 0,
         deadline: DEADLINE,
+        extensions: vec![],
         participants: vec![RunParticipant {
             leaf_index: 0,
             signature_key: vec![],
@@ -510,7 +528,8 @@ fn a_reused_run_id_refuses_the_old_runs_commitments() {
         .map(|(m, i)| i.reveal(m))
         .collect();
     commit_all(&env, rng, &mut members, 2, vec![reveals(all)]).expect("completes");
-    commit_all(&env, rng, &mut members, 1, vec![open(vec![])]).expect("reopens");
+    let p = open(&members[1], vec![]);
+    commit_all(&env, rng, &mut members, 1, vec![p]).expect("reopens");
     assert_ne!(members[0].cr_run(RUN).opened, first);
     assert_eq!(
         refusal(commit(&env, rng, &mut members[1], vec![commits(vec![old])])),
@@ -518,4 +537,114 @@ fn a_reused_run_id_refuses_the_old_runs_commitments() {
     );
     let fresh = vec![inputs[0].commitment(&members[0])];
     commit_all(&env, rng, &mut members, 1, vec![commits(fresh)]).expect("commits");
+}
+
+/// An open of run `run_id` over every member, signed by `m`.
+fn open_id(m: &Member, run_id: &[u8]) -> Proposal {
+    RunUpdate::Open {
+        run_id: run_id.to_vec(),
+        open: m.cr_open(
+            run_id,
+            RunOpen {
+                sender: 0,
+                context: b"many".to_vec(),
+                participants: vec![],
+                max_value_length: 8,
+                deadline: DEADLINE,
+                extensions: vec![],
+                signature: vec![],
+            },
+        ),
+    }
+    .proposal()
+    .expect("encodes")
+}
+
+/// An open carries a signature, so a member that is not the sender cannot
+/// open a run and nor can anyone outside the group. The draft requires it
+/// because AppDataUpdate processing hands the component the update and not
+/// the proposal's sender, and because an external sender may send one.
+#[test]
+fn an_open_is_signed_by_the_member_that_sends_it() {
+    let registry = registry();
+    let env = env(&registry, 1);
+    let rng = &mut TestRng::new(11);
+    let mut members = group(&env, rng, 3, context_extensions(&[]));
+
+    // A signature that does not verify.
+    let mut forged = open_signed(&members[0], vec![]);
+    forged.signature = vec![0; forged.signature.len()];
+    let p = open_proposal(forged);
+    assert_eq!(
+        refusal(commit(&env, rng, &mut members[0], vec![p])),
+        "a signature that does not verify"
+    );
+
+    // Member 1 signs it, member 0 sends it: the signer is not the sender.
+    let others = open_signed(&members[1], vec![]);
+    let p = open_proposal(others);
+    assert_eq!(
+        refusal(commit(&env, rng, &mut members[0], vec![p])),
+        "an operation signed by a member that did not send it"
+    );
+
+    // Signed and sent by the same member, it opens.
+    let p = open(&members[0], vec![]);
+    commit_all(&env, rng, &mut members, 0, vec![p]).expect("opens");
+}
+
+/// An abort is signed the same way, so a party that is not a member cannot
+/// end a run it is not in.
+#[test]
+fn an_abort_is_signed_by_the_member_that_sends_it() {
+    let registry = registry();
+    let late = env(&registry, DEADLINE + 1);
+    let rng = &mut TestRng::new(12);
+    let (mut members, _) = running(&late, rng, false);
+
+    let mut forged = members[0].cr_abort(RUN, b"");
+    forged.signature = vec![0; forged.signature.len()];
+    let p = RunUpdate::Abort {
+        run_id: RUN.to_vec(),
+        abort: forged,
+    }
+    .proposal()
+    .expect("encodes");
+    assert_eq!(
+        refusal(commit(&late, rng, &mut members[0], vec![p])),
+        "a signature that does not verify"
+    );
+
+    let p = RunUpdate::Abort {
+        run_id: RUN.to_vec(),
+        abort: members[1].cr_abort(RUN, b""),
+    }
+    .proposal()
+    .expect("encodes");
+    assert_eq!(
+        refusal(commit(&late, rng, &mut members[0], vec![p])),
+        "an operation signed by a member that did not send it"
+    );
+}
+
+/// The run list is bounded, so a member that may open a run cannot grow
+/// the state every member replicates without limit.
+#[test]
+fn the_run_list_is_bounded() {
+    let registry = registry();
+    let env = env(&registry, 1);
+    let rng = &mut TestRng::new(13);
+    let mut members = group(&env, rng, 3, context_extensions(&[]));
+
+    // Sixteen runs in one commit is the bound exactly.
+    let full: Vec<Proposal> = (0u8..16)
+        .map(|i| open_id(&members[0], &[b'r', i]))
+        .collect();
+    commit_all(&env, rng, &mut members, 0, full).expect("opens sixteen");
+
+    let one_more = open_id(&members[0], b"r16");
+    assert_eq!(
+        refusal(commit(&env, rng, &mut members[0], vec![one_more])),
+        "more concurrent runs than the bound allows"
+    );
 }

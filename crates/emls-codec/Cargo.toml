@@ -13,9 +13,17 @@ categories.workspace = true
 exclude.workspace = true
 readme = "README.md"
 
+[features]
+default = []
+# The Read boundary. The codec itself stays no_std.
+std = []
+# tls_codec 0.5 compatibility for MIMID's Read-based wire structures.
+tls-codec = ["std", "dep:tls_codec", "tls_codec/std", "tls_codec/mls", "tls_codec/derive"]
+
 [dependencies]
 emls-codec-derive = { workspace = true }
 thiserror = { workspace = true }
+tls_codec = { version = "=0.5.0", default-features = false, optional = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

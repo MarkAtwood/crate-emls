@@ -80,6 +80,7 @@ fn bob(public: &[u8], resync: Option<LeafIndex>) -> ExternalJoinParams {
         encryption_key_seed: None,
         first_path_secret: None,
         external_init: None,
+        proposals: Vec::new(),
     }
 }
 

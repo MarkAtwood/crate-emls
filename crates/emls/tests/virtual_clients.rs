@@ -369,6 +369,7 @@ fn derived_join(label: &str, public: &[u8], init: ExternalInit) -> ExternalJoinP
         encryption_key_seed: Some(leaf_key),
         first_path_secret: Some(first_path_secret),
         external_init: Some(init),
+        proposals: Vec::new(),
     }
 }
 

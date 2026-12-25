@@ -386,6 +386,7 @@ pub fn join_group_external(
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )?;

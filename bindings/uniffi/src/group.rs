@@ -732,6 +732,7 @@ impl Group {
         let core_options = CoreCommitOptions {
             proposals,
             include_cached: options.include_cached,
+            cached_proposal_mode: Default::default(),
             force_path: options.force_path,
             wire_format: options.wire_format.into(),
             ratchet_tree_in_welcome: options.ratchet_tree_in_welcome,

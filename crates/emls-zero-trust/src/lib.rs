@@ -3,8 +3,9 @@
 //! group run themselves, with no server, such that no single party can
 //! choose or predict the result and every member can check it.
 //!
-//! The draft adds two application components of draft-ietf-mls-extensions,
-//! which this crate implements as [`emls_extensions::Component`]s:
+//! The draft adds three application components of
+//! draft-ietf-mls-extensions, which this crate implements as
+//! [`emls_extensions::Component`]s:
 //!
 //! - [`commit_reveal`], component `0xF0B1`: every participant's input is
 //!   fixed before any is seen, and the run yields random output that no
@@ -14,6 +15,10 @@
 //!   each defined by a [`pk_run::Profile`]. The profiles of the companion
 //!   drafts are [`sum`] (profile 1), [`ballot`] (profiles 2 and 4) and
 //!   [`deal`] (profile 3).
+//! - [`standing`], component `0xF0B3`: a value a member keeps, secret to
+//!   its owner and auditable by everyone, raised in public by any member
+//!   and in secret by its owner with a proof that the amount is one the
+//!   group agreed to allow.
 //!
 //! Register a component by passing it to [`emls_extensions::register`]
 //! with the application's other components, list its ID in the group's
@@ -63,7 +68,8 @@ pub mod commit_reveal;
 pub mod deal;
 pub mod pk_run;
 pub mod ristretto;
-mod run;
+pub mod run;
+pub mod standing;
 pub mod sum;
 
 /// Why a participant's helper could not build its contribution or read

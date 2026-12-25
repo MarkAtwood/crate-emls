@@ -32,6 +32,13 @@ impl<T: Encode> Retained<T> {
 }
 
 impl<T> Retained<T> {
+    /// Builds a retained value from a value and its exact encoding.
+    #[must_use]
+    #[cfg(feature = "std")]
+    pub(crate) const fn from_parts(value: T, bytes: Vec<u8>) -> Self {
+        Self { value, bytes }
+    }
+
     /// Returns the stored encoding.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
@@ -48,6 +55,12 @@ impl<T> Retained<T> {
     #[must_use]
     pub fn into_value(self) -> T {
         self.value
+    }
+
+    /// Splits the value into the decoded value and its stored encoding.
+    #[must_use]
+    pub fn into_parts(self) -> (T, Vec<u8>) {
+        (self.value, self.bytes)
     }
 }
 
@@ -68,12 +81,11 @@ impl<T> Encode for Retained<T> {
 
 impl<T: Decode> Decode for Retained<T> {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        let all = r.rest();
+        let start = r.offset();
         let value = T::decode(r)?;
-        let used = all.len() - r.remaining();
         Ok(Self {
             value,
-            bytes: all[..used].to_vec(),
+            bytes: r.consumed_since(start)?.to_vec(),
         })
     }
 }

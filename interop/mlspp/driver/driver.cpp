@@ -364,6 +364,17 @@ std::vector<std::string>
 run(const std::vector<std::string>& w)
 {
   const auto& command = word(w, 0);
+  if (command == "verify-label") {
+    // VerifyWithLabel (RFC 9420 section 5.1.2) with no client and no
+    // group, so that a signature implementations may judge differently
+    // can be put to each in isolation. MLSpp prepends "MLS 1.0 "
+    // itself, so the label arrives without it.
+    auto suite = CipherSuite(CipherSuite::ID(std::stoi(word(w, 1))));
+    auto key = SignaturePublicKey{ unhex(word(w, 2)) };
+    const auto ok =
+      key.verify(suite, word(w, 3), unhex(word(w, 4)), unhex(word(w, 5)));
+    return { ok ? "true" : "false" };
+  }
   if (command == "client") {
     const auto& name = word(w, 1);
     auto suite = CipherSuite(CipherSuite::ID(std::stoi(word(w, 2))));

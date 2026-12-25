@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.vitorpamplona.mls.codec.TlsReader;
+import com.vitorpamplona.mls.crypto.MlsCryptoProvider;
 import com.vitorpamplona.mls.framing.MlsMessage;
 import com.vitorpamplona.mls.framing.WireFormat;
 import com.vitorpamplona.mls.group.MlsGroup;
@@ -316,6 +317,21 @@ public final class Driver
     {
         String command = word(w, 0);
         String name = word(w, 1);
+        if (command.equals("verify-label"))
+        {
+            // VerifyWithLabel (RFC 9420 section 5.1.2) with no client and
+            // no group, so that a signature implementations may judge
+            // differently can be put to each in isolation. mls-kmp
+            // prepends "MLS 1.0 " itself, so the label arrives without it.
+            int suite = Integer.parseInt(word(w, 1));
+            if (suite != SUITE)
+            {
+                throw new Refused("mls-kmp implements cipher suite 1 only, not " + suite);
+            }
+            boolean ok = MlsCryptoProvider.INSTANCE.verifyWithLabel(unhex(word(w, 2)), word(w, 3),
+                unhex(word(w, 4)), unhex(word(w, 5)));
+            return List.of(Boolean.toString(ok));
+        }
         if (command.equals("client"))
         {
             int suite = Integer.parseInt(word(w, 2));

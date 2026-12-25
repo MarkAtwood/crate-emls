@@ -656,6 +656,7 @@ fn external_joins_both_ways() {
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )
@@ -1182,5 +1183,334 @@ fn bcmls_accepts_reinit_without_an_old_member() {
         linked.emls_join.err(),
         Some(Error::Check(Check::ResumptionMembers)),
         "emls refuses the new group"
+    );
+}
+
+/// A point of order 8 on Curve25519, compressed. The test that uses it
+/// checks the order rather than trusting this comment.
+const ORDER_8_POINT: &str = "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a";
+
+/// The label every signature here carries, so that both sides build the
+/// same `SignContent` (RFC 9420 §5.1.2). Both prepend `MLS 1.0 `
+/// themselves, so each is given the label without that prefix.
+const LABEL: &str = "LeafNodeTBS";
+
+/// Crafts an Ed25519 public key and a signature over `content` that the
+/// cofactored verification equation accepts and the cofactorless one
+/// refuses, and returns them.
+///
+/// RFC 8032 §5.1.7 lets a verifier check either `[S]B = R + [k]A` or
+/// `[8][S]B = [8]R + [8][k]A`. The two differ exactly when the
+/// difference is a non-identity point of small order. The key here is an
+/// honest key plus a point `T` of order 8, and `S` is computed for that
+/// key, so the difference is `-[k]T`: not the identity when `k` is not a
+/// multiple of 8, and killed by multiplying by the cofactor. No honest
+/// signer produces this; a member that wants the group to split does.
+fn torsion_split_signature(content: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    use curve25519_dalek::constants::ED25519_BASEPOINT_POINT as B;
+    use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
+    use curve25519_dalek::scalar::Scalar;
+    use curve25519_dalek::traits::Identity;
+    use sha2::{Digest, Sha512};
+
+    let wide = |parts: &[&[u8]]| {
+        let mut h = Sha512::new();
+        for p in parts {
+            h.update(p);
+        }
+        let mut out = [0u8; 64];
+        out.copy_from_slice(&h.finalize());
+        Scalar::from_bytes_mod_order_wide(&out)
+    };
+
+    let torsion = CompressedEdwardsY(unhex(ORDER_8_POINT).try_into().expect("32 bytes"))
+        .decompress()
+        .expect("the order-8 point decompresses");
+    assert_ne!(torsion, EdwardsPoint::identity(), "T is not the identity");
+    assert_ne!(
+        torsion * Scalar::from(4u8),
+        EdwardsPoint::identity(),
+        "T is not of order 4 or less"
+    );
+    assert_eq!(
+        torsion * Scalar::from(8u8),
+        EdwardsPoint::identity(),
+        "T is of order 8"
+    );
+
+    // The honest key, and the key the member publishes instead.
+    let secret = Scalar::from_bytes_mod_order([7u8; 32]);
+    let public = B * secret + torsion;
+    assert!(
+        !public.is_small_order(),
+        "the published key is not itself of small order, so refusing \
+         small-order keys does not settle this case"
+    );
+
+    // Sign for the published key. k has to miss the multiples of 8, or
+    // [k]T is the identity and the two rules agree after all.
+    let message =
+        emls_crypto::labeled::sign_content(LABEL.as_bytes(), content).expect("content encodes");
+    for counter in 0u8..64 {
+        let r = wide(&[b"emls interop torsion", &[counter], content]);
+        let commitment = B * r;
+        let k = wide(&[
+            commitment.compress().as_bytes(),
+            public.compress().as_bytes(),
+            &message,
+        ]);
+        if k.to_bytes()[0] & 7 == 0 {
+            continue;
+        }
+        let s = r + k * secret;
+
+        // What the two rules make of it, before either implementation sees it.
+        let difference = B * s - (commitment + public * k);
+        assert_ne!(
+            difference,
+            EdwardsPoint::identity(),
+            "the cofactorless equation does not hold"
+        );
+        assert_eq!(
+            difference.mul_by_cofactor(),
+            EdwardsPoint::identity(),
+            "the cofactored equation holds"
+        );
+
+        assert!(
+            !commitment.is_small_order(),
+            "R is not of small order either, so a verifier that refuses \
+             small-order points still has to judge the equation"
+        );
+
+        let mut signature = commitment.compress().as_bytes().to_vec();
+        signature.extend_from_slice(&s.to_bytes());
+        return (public.compress().as_bytes().to_vec(), signature);
+    }
+    panic!("no k missed the multiples of 8 in 64 tries");
+}
+
+/// bcmls accepts an Ed25519 signature that emls refuses, because the two
+/// read RFC 8032 §5.1.7 differently: emls verifies cofactorless (through
+/// ed25519-dalek's `verify_strict`) and bcmls cofactored.
+///
+/// Both are allowed. The consequence is not: a member can sign a commit
+/// that one half of a group accepts and the other refuses outright, so
+/// the half that refuses is left at its old epoch while the rest move on
+/// and no re-delivery helps, the signature being the one the signer
+/// meant. Reported on the MLS list as "Signature verification can split
+/// an MLS group" (Ronald Peters, 2026-11-24), where the working group has
+/// not yet chosen a rule.
+/// Neither side is wrong against RFC 9420 today, so this test records the
+/// divergence rather than asserting that either must change.
+///
+/// The honest signature is the control: it shows the two build the same
+/// `SignContent`, so the disagreement is about the equation and not the
+/// bytes being verified.
+#[test]
+fn bcmls_accepts_an_ed25519_signature_emls_refuses() {
+    let provider = RustCryptoProvider;
+    let ops = provider.suite(SUITE).expect("suite 1");
+    let mut rng = TestRng::new(0x5169);
+    let mut bc = Bc::start();
+    let content = b"a leaf node that every member has to judge the same way".as_slice();
+
+    let ask_bcmls = |bc: &mut Bc, key: &[u8], signature: &[u8]| -> bool {
+        let suite = SUITE.0;
+        let reply = bc.ask(&format!(
+            "verify-label {suite} {} {LABEL} {} {}",
+            hex(key),
+            hex(content),
+            hex(signature)
+        ));
+        match reply.first().map(String::as_str) {
+            Some("true") => true,
+            Some("false") => false,
+            other => panic!("bcmls verify-label answered {other:?}"),
+        }
+    };
+
+    // The control: an ordinary emls signature, which both must accept.
+    let (private, public) = ops.signature_key_pair(&mut rng).expect("a key pair");
+    let signed = ops
+        .sign(
+            &private,
+            &emls_crypto::labeled::sign_content(LABEL.as_bytes(), content).expect("encodes"),
+        )
+        .expect("signs");
+    assert!(
+        emls_crypto::labeled::verify_with_label(ops, &public, LABEL.as_bytes(), content, &signed)
+            .is_ok(),
+        "emls accepts its own signature"
+    );
+    assert!(
+        ask_bcmls(&mut bc, &public, &signed),
+        "bcmls accepts an emls signature, so both build the same SignContent"
+    );
+
+    // The crafted one.
+    let (key, signature) = torsion_split_signature(content);
+    let emls_accepts =
+        emls_crypto::labeled::verify_with_label(ops, &key, LABEL.as_bytes(), content, &signature)
+            .is_ok();
+    let bcmls_accepts = ask_bcmls(&mut bc, &key, &signature);
+    println!("torsion signature: emls {emls_accepts}, bcmls {bcmls_accepts}");
+
+    assert!(
+        !emls_accepts,
+        "emls refuses it: verify_strict is cofactorless"
+    );
+    assert!(
+        bcmls_accepts,
+        "bcmls accepts it: Bouncy Castle is cofactored"
+    );
+
+    // The same bytes the rest of the survey uses, so that bcmls is
+    // recorded against one signature and not merely one of its shape.
+    // The other six peers each refuse exactly this one; see
+    // interop/README.md.
+    assert!(
+        ask_bcmls(&mut bc, &unhex(COFACTOR_KEY), &unhex(COFACTOR_SIG)),
+        "bcmls accepts the survey's vector too"
+    );
+}
+
+/// An honest Ed25519 key plus a point of order 8: the survey's vector,
+/// which `torsion_split_signature` above rebuilds for the same content.
+const COFACTOR_KEY: &str = "5e3c61e750df5f4b2c2d91c167ef3f6c5636c71b5cdc5e117920f6b9c33d9780";
+/// A signature the cofactored equation accepts and the cofactorless one refuses.
+const COFACTOR_SIG: &str = "3d4144cb3bf171aff24675965046e551e7e9a75158b190f999ef0ec30ad5db698be087e9b8ec07746b750375184ed095ee4ea88a9fcd12763200ccab7d956504";
+
+/// The ECDSA suite both implementations support, for the malleability
+/// case: MLS_128_DHKEMP256_AES128GCM_SHA256_P256.
+const ECDSA_SUITE: CipherSuite = CipherSuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256;
+
+/// Returns `signature` with its `s` replaced by `n - s`, the other value
+/// that satisfies the ECDSA verification equation.
+///
+/// This is the re-encoding anyone who holds the message can do, no key
+/// needed: ECDSA is unforgeable but not *strongly* unforgeable.
+fn flip_s(signature: &[u8]) -> Vec<u8> {
+    let parsed = p256::ecdsa::Signature::from_der(signature).expect("emls signs valid DER");
+    let (r, s) = parsed.split_scalars();
+    p256::ecdsa::Signature::from_scalars(r, -s)
+        .expect("n - s is a valid scalar")
+        .to_der()
+        .as_bytes()
+        .to_vec()
+}
+
+/// Whether `signature` carries the larger of its two `s` values.
+fn is_high_s(signature: &[u8]) -> bool {
+    let parsed = p256::ecdsa::Signature::from_der(signature).expect("valid DER");
+    parsed.normalize_s() != parsed
+}
+
+/// An ECDSA signature can be re-encoded by anyone who relays it, and
+/// emls and bcmls both accept either form.
+///
+/// RFC 9420 §8.2 puts the signature in `ConfirmedTranscriptHashInput`,
+/// so two members that accept different encodings of one commit's
+/// signature derive different confirmed transcript hashes and different
+/// epoch secrets. Unlike the Ed25519 case this needs no disagreement
+/// between implementations: emls splits against emls, because both
+/// halves are doing what RFC 9420 asks.
+///
+/// Who can re-encode depends on the membership tag, which covers the
+/// signature (§6.1) but is present only for a PublicMessage whose
+/// sender is a member. For those, the re-encoder must know the
+/// membership key, which every other member does. An external commit
+/// has no membership tag, so there any relay will do.
+///
+/// The test also checks emls as a signer: it normalizes to `s <= n/2`,
+/// the mitigation proposed on the MLS list, so what emls itself emits
+/// has one encoding. That does not close the hole, since the re-encoded
+/// form still verifies; it only means emls is not the one producing the
+/// second encoding.
+#[test]
+fn ecdsa_signatures_are_malleable_and_both_sides_accept_both_forms() {
+    let provider = RustCryptoProvider;
+    let ops = provider.suite(ECDSA_SUITE).expect("suite 2");
+    let mut rng = TestRng::new(0x5170);
+    let mut bc = Bc::start();
+    let (private, public) = ops.signature_key_pair(&mut rng).expect("a key pair");
+
+    let ask_bcmls = |bc: &mut Bc, content: &[u8], signature: &[u8]| -> bool {
+        let suite = ECDSA_SUITE.0;
+        let reply = bc.ask(&format!(
+            "verify-label {suite} {} {LABEL} {} {}",
+            hex(&public),
+            hex(content),
+            hex(signature)
+        ));
+        match reply.first().map(String::as_str) {
+            Some("true") => true,
+            Some("false") => false,
+            other => panic!("bcmls verify-label answered {other:?}"),
+        }
+    };
+
+    // What emls emits. RFC 6979 makes signing deterministic, so the
+    // sample has to vary the message rather than sign one twice.
+    // Unnormalized, about half of these would carry the high s.
+    for i in 0..256u32 {
+        let content = format!("leaf {i}").into_bytes();
+        let signed = ops
+            .sign(
+                &private,
+                &emls_crypto::labeled::sign_content(LABEL.as_bytes(), &content).expect("encodes"),
+            )
+            .expect("signs");
+        assert!(
+            !is_high_s(&signed),
+            "emls normalizes what it signs: signature {i} carries the low s"
+        );
+    }
+
+    // What each accepts. Both forms satisfy the verification equation,
+    // so a verifier refuses one only by having a rule about s.
+    let content = b"a commit whose signature a relay can re-encode".as_slice();
+    let signed = ops
+        .sign(
+            &private,
+            &emls_crypto::labeled::sign_content(LABEL.as_bytes(), content).expect("encodes"),
+        )
+        .expect("signs");
+    let flipped = flip_s(&signed);
+    assert_ne!(signed, flipped, "the two encodings differ");
+    assert_ne!(
+        is_high_s(&signed),
+        is_high_s(&flipped),
+        "exactly one of the two is the high-s form"
+    );
+
+    let verify = |signature: &[u8]| {
+        emls_crypto::labeled::verify_with_label(ops, &public, LABEL.as_bytes(), content, signature)
+            .is_ok()
+    };
+    let emls_original = verify(&signed);
+    let emls_flipped = verify(&flipped);
+    let bcmls_original = ask_bcmls(&mut bc, content, &signed);
+    let bcmls_flipped = ask_bcmls(&mut bc, content, &flipped);
+    println!(
+        "original: emls {emls_original}, bcmls {bcmls_original}; \
+         re-encoded: emls {emls_flipped}, bcmls {bcmls_flipped}"
+    );
+
+    assert!(
+        !is_high_s(&signed) && is_high_s(&flipped),
+        "emls signed the low form, and the relay made the high one"
+    );
+    assert!(
+        emls_original && bcmls_original,
+        "both accept what was signed"
+    );
+    assert!(
+        emls_flipped,
+        "emls accepts the re-encoded signature: it has no rule about s"
+    );
+    assert!(
+        bcmls_flipped,
+        "bcmls accepts the re-encoded signature: it has no rule about s"
     );
 }

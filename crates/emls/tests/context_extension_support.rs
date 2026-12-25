@@ -356,6 +356,7 @@ fn an_observer_refuses_a_context_some_member_does_not_support() {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &NoPsks,
         )
@@ -433,6 +434,7 @@ fn an_external_joiner_refuses_a_context_it_does_not_support() {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &NoPsks,
         )

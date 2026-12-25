@@ -268,6 +268,16 @@ pub struct ExternalJoinParams {
     /// as a member would check it, except for its membership tag, which a
     /// joiner cannot verify.
     pub pending: Vec<MlsMessage>,
+    /// Proposals to include by value, in this order, after the
+    /// ExternalInit, the resynchronizing Remove and the PSKs, and before
+    /// the proposals named by reference. Each must be one an external
+    /// commit may carry by value (§12.4.3.2): a Remove or PreSharedKey, or
+    /// an add-on proposal whose handler allows it in external commits and
+    /// does not require a reference, such as an AppDataUpdate
+    /// (draft-ietf-mls-extensions §4.7). The new member is their sender.
+    /// Each is checked as a proposal this client sends, and the whole
+    /// list as a receiving member checks an external commit.
+    pub proposals: Vec<Proposal>,
     /// PSKs to inject into the new epoch, as PreSharedKey proposals by
     /// value (§12.4.3.2 lets an external commit carry them), each looked
     /// up in the `psks` store passed to
@@ -591,6 +601,10 @@ impl Group {
         let ops = env.suite(context.cipher_suite)?;
         env.registry
             .validate_authenticated_data(&context.extensions, &params.authenticated_data)?;
+        for proposal in &params.proposals {
+            engine::check_by_value(env.registry, proposal)?;
+            super::check_sent_proposal(env, proposal)?;
+        }
         let mut references = Vec::new();
         let mut pending = Vec::new();
         for message in &params.pending {
@@ -631,6 +645,7 @@ impl Group {
             proposals.push(Proposal::Remove(old));
         }
         proposals.extend(params.psks.into_iter().map(Proposal::Psk));
+        proposals.extend(params.proposals);
         let list: Vec<CommittedProposal> = proposals
             .iter()
             .map(|p| CommittedProposal {

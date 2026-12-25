@@ -23,7 +23,7 @@ use subtle::{ConditionallySelectable, ConstantTimeEq};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Error;
-use crate::pk_run::{Check, Next, PkRunState, Profile, RoundKind};
+use crate::pk_run::{Check, Next, PkRunState, Profile, Round, RoundKind};
 use crate::ristretto::{
     Element, ScalarBytes, check_key, element, hash_to_element, hash_to_scalar, identity, point,
     prove_key, random_nonzero, random_scalar, scalar,
@@ -39,7 +39,7 @@ pub const PUBLIC: u32 = 0xFFFF_FFFF;
 pub const CARDS: core::ops::RangeInclusive<u16> = 2..=1024;
 
 /// The profile's HashToScalar and HashToElement prefix.
-const PREFIX: &[u8] = b"MLS ZT deal ";
+const PREFIX: &[u8] = b"deal-";
 
 /// The profile's parameters (`DealParameters`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, emls_codec::Encode, emls_codec::Decode)]
@@ -143,10 +143,15 @@ fn run_ctx(group_id: &[u8], run: &PkRunState) -> Result<Vec<u8>, Refusal> {
     struct RunCtx<'a> {
         group_id: &'a [u8],
         run_id: &'a [u8],
+        /// The epoch of the run. Without it a reused `run_id` would give
+        /// the new run the ended run's card encodings and generators, so
+        /// its starting deck would be the same deck.
+        opened: u64,
     }
     RunCtx {
         group_id,
         run_id: &run.run_id,
+        opened: run.opened,
     }
     .to_bytes()
     .map_err(|_| "a run context too long to encode".into())
@@ -265,7 +270,7 @@ fn challenges(u_base: &[u8], m: usize) -> Vec<Scalar> {
         .map(|j| {
             hash_to_scalar(
                 PREFIX,
-                b"shuffle u",
+                b"shuffle-u",
                 &[u_base, &u32::to_be_bytes(j)].concat(),
             )
         })
@@ -298,7 +303,7 @@ fn shuffle_challenge(
     for p in t {
         data.extend_from_slice(&element(p));
     }
-    hash_to_scalar(PREFIX, b"shuffle c", &data)
+    hash_to_scalar(PREFIX, b"shuffle-c", &data)
 }
 
 /// `sum(s_i * P_i)` in variable time: for public scalars only, as the
@@ -398,13 +403,13 @@ impl Profile for ShuffleAndDeal {
         SHUFFLE_AND_DEAL
     }
 
-    fn open(&self, parameters: &[u8], _participants: usize) -> Result<RoundKind, Refusal> {
+    fn open(&self, parameters: &[u8], _participants: usize) -> Result<Round, Refusal> {
         let p: DealParameters =
             emls_codec::decode_exact(parameters).map_err(|_| "malformed DealParameters")?;
         if !CARDS.contains(&p.cards) {
             return Err("a deck size out of range".into());
         }
-        Ok(RoundKind::Open)
+        Ok(Round::all(RoundKind::Open))
     }
 
     fn check(
@@ -435,11 +440,11 @@ impl Profile for ShuffleAndDeal {
 
     fn close(&self, run: &PkRunState) -> Result<Next, Refusal> {
         Ok(match run.rounds.len() {
-            1 => Next::Round(RoundKind::Turn),
-            2 => Next::Round(RoundKind::Open),
+            1 => Next::Round(Round::all(RoundKind::Turn)),
+            2 => Next::Round(Round::all(RoundKind::Open)),
             n => match targets_of(run, n - 1)? {
                 Some(t) if t.is_empty() => Next::Done,
-                _ => Next::Round(RoundKind::Open),
+                _ => Next::Round(Round::all(RoundKind::Open)),
             },
         })
     }

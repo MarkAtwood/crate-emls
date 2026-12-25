@@ -966,6 +966,7 @@ impl Handles {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &Psks {
                 external: &psks,

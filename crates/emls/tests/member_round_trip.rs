@@ -367,6 +367,7 @@ fn external_commits() {
                     encryption_key_seed: None,
                     first_path_secret: None,
                     external_init: None,
+                    proposals: Vec::new(),
                 },
                 &NoPsks,
             )
@@ -521,6 +522,7 @@ fn external_joiners_check_their_own_epoch() {
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )
@@ -767,6 +769,7 @@ fn a_resync_must_succeed_the_removed_leaf() {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &NoPsks,
         )?;
@@ -959,6 +962,7 @@ fn forged_external_commits_are_refused() {
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )
@@ -1191,6 +1195,7 @@ fn an_external_joiner_refuses_a_pending_remove() {
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )

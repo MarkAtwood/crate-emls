@@ -17,3 +17,10 @@ emls-codec = { path = "../../crates/emls-codec" }
 emls-crypto = { path = "../../crates/emls-crypto" }
 emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto" }
 emls-test-vectors = { path = "../../crates/emls-test-vectors" }
+# Edwards arithmetic, to craft the signatures whose verification rule the
+# two implementations disagree about. Versions match the workspace's.
+curve25519-dalek = "5.1"
+sha2 = "0.11"
+# To take an ECDSA signature apart and put it back together with the
+# other of its two valid s values. The version matches the backend's.
+p256 = "0.14"

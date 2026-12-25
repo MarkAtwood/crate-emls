@@ -18,7 +18,7 @@ use emls_test_vectors::TestRng;
 use emls_zero_trust::commit_reveal::new_nonce;
 use emls_zero_trust::pk_run::{
     Check, Next, Outcome, PkComplaint, PkOpen, PkOperation, PkReveal, PkRunState, PkUpdate,
-    Profile, RoundKind, complaint_data,
+    Profile, Round, RoundKind, complaint_data,
 };
 
 /// The test profile's number.
@@ -42,11 +42,11 @@ impl Profile for Steps {
         STEPS
     }
 
-    fn open(&self, parameters: &[u8], _: usize) -> Result<RoundKind, Refusal> {
+    fn open(&self, parameters: &[u8], _: usize) -> Result<Round, Refusal> {
         if !parameters.is_empty() {
             return Err("parameters for a profile that has none".into());
         }
-        Ok(RoundKind::Turn)
+        Ok(Round::all(RoundKind::Turn))
     }
 
     fn check(&self, _: &Check<'_>, _: &PkRunState, _: usize, body: &[u8]) -> Result<(), Refusal> {
@@ -72,8 +72,8 @@ impl Profile for Steps {
 
     fn close(&self, run: &PkRunState) -> Result<Next, Refusal> {
         Ok(match run.rounds.len() {
-            1 => Next::Round(RoundKind::Sealed),
-            2 => Next::Round(RoundKind::Open),
+            1 => Next::Round(Round::all(RoundKind::Sealed)),
+            2 => Next::Round(Round::all(RoundKind::Open)),
             _ if run.current().slots.iter().any(|s| s.body == b"fail") => Next::Failed,
             _ => Next::Done,
         })
@@ -91,21 +91,27 @@ fn profiles() -> Vec<Arc<dyn Profile>> {
 }
 
 /// An open update for [`RUN`] of `profile` over every member.
-fn open(profile: u16) -> Proposal {
-    open_as(RUN, profile)
+fn open(m: &Member, profile: u16) -> Proposal {
+    open_as(m, RUN, profile)
 }
 
 /// An open update for run `run_id` of `profile` over every member.
-fn open_as(run_id: &[u8], profile: u16) -> Proposal {
+fn open_as(m: &Member, run_id: &[u8], profile: u16) -> Proposal {
     PkUpdate::Open {
         run_id: run_id.to_vec(),
-        open: PkOpen {
-            profile,
-            context: b"steps".to_vec(),
-            participants: vec![],
-            parameters: vec![],
-            deadline: DEADLINE,
-        },
+        open: m.pk_open(
+            run_id,
+            PkOpen {
+                sender: 0,
+                profile,
+                context: b"steps".to_vec(),
+                participants: vec![],
+                parameters: vec![],
+                deadline: DEADLINE,
+                extensions: vec![],
+                signature: vec![],
+            },
+        ),
     }
     .proposal()
     .expect("encodes")
@@ -180,10 +186,10 @@ fn complain(by: &Member, accused: u32, evidence: &[u8], round: u32) -> Proposal 
 }
 
 /// An abort update for [`RUN`].
-fn abort() -> Proposal {
+fn abort(m: &Member) -> Proposal {
     PkUpdate::Abort {
         run_id: RUN.to_vec(),
-        time_proof: vec![],
+        abort: m.pk_abort(RUN, b""),
     }
     .proposal()
     .expect("encodes")
@@ -210,7 +216,8 @@ fn commit_outcomes(
 /// closed.
 fn running(env: &emls::Env<'_>, rng: &mut TestRng, turned: bool) -> Vec<Member> {
     let mut members = group(env, rng, 3, context_extensions(&[]));
-    commit_all(env, rng, &mut members, 0, vec![open(STEPS)]).expect("opens");
+    let p = open(&members[0], STEPS);
+    commit_all(env, rng, &mut members, 0, vec![p]).expect("opens");
     if turned {
         let [a, b, c] = &members[..] else {
             unreachable!()
@@ -387,8 +394,11 @@ fn bodies_are_checked_and_signed_for_their_round() {
             .expect("encodes"),
             "a contribution whose signature does not verify",
         ),
-        (open_as(b"other", 0x7002), "a run of an unknown profile"),
-        (open(STEPS), "a run ID already in use"),
+        (
+            open_as(&members[0], b"other", 0x7002),
+            "a run of an unknown profile",
+        ),
+        (open(&members[0], STEPS), "a run ID already in use"),
     ];
     for (proposal, reason) in cases {
         assert_eq!(
@@ -442,11 +452,15 @@ fn an_abort_in_a_sealed_round_blames_missing_commitments() {
     };
     let one = commits(vec![sealed.commitment(&members[1])]);
     commit_all(&early, rng, &mut members, 1, vec![one]).expect("commits");
+    // Built after the commit above, so it is signed for the epoch the
+    // commit carrying it is sent in.
+    let early_abort = abort(&members[0]);
     assert_eq!(
-        refusal(commit(&early, rng, &mut members[0], vec![abort()])),
+        refusal(commit(&early, rng, &mut members[0], vec![early_abort])),
         "an abort before the run's deadline"
     );
-    let found = commit_outcomes(&late, rng, &mut members, 0, vec![abort()]);
+    let late_abort = abort(&members[0]);
+    let found = commit_outcomes(&late, rng, &mut members, 0, vec![late_abort]);
     let [Outcome::Aborted { blamed, .. }] = found.as_slice() else {
         panic!("an aborted run: {found:?}")
     };
@@ -508,7 +522,8 @@ fn a_reused_run_id_refuses_the_old_runs_bodies() {
     commit_all(&env, rng, &mut members, 0, vec![old.clone()]).expect("contributes");
     let valid = complain(&members[0], members[2].leaf(), b"guilty", 0);
     commit_all(&env, rng, &mut members, 1, vec![valid]).expect("aborts");
-    commit_all(&env, rng, &mut members, 1, vec![open(STEPS)]).expect("reopens");
+    let p = open(&members[1], STEPS);
+    commit_all(&env, rng, &mut members, 1, vec![p]).expect("reopens");
     assert_ne!(run(&members[0]).expect("open").opened, first);
     assert_eq!(
         refusal(commit(&env, rng, &mut members[1], vec![old])),
@@ -527,6 +542,7 @@ fn a_profile_can_be_checked_outside_a_group() {
         context: vec![],
         parameters: vec![],
         deadline: DEADLINE,
+        extensions: vec![],
         participants: vec![],
         rounds: vec![],
     };

@@ -8,21 +8,24 @@ use alloc::sync::Arc;
 use core::cell::RefCell;
 use emls::error::Check;
 use emls::grease::is_grease;
-use emls::group::{CommitOptions, CreateParams, ExternalJoinParams, Group, JoinInput, NoPsks};
+use emls::group::{
+    CachedProposalMode, CommitOptions, CreateParams, ExternalJoinParams, Group, JoinInput, NoPsks,
+    Received,
+};
 use emls::hub::HubGroup;
 use emls::key_package::{KeyPackageParams, NewKeyPackage, create_key_package};
 use emls::messages::{
     Capabilities, CipherSuite, Commit, Content, Credential, Extension, ExtensionType, Extensions,
     FramedContent, FramedContentAuthData, Lifetime, MlsMessage, MlsMessageBody, Proposal,
-    ProposalOrRef, Sender, WireFormat,
+    ProposalOrRef, ProposalRef, Sender, WireFormat,
 };
 use emls::protect;
 use emls::registry::{EpochCheck, Registry};
-use emls::state::Policy;
+use emls::state::{CachedProposal, PART_FORMAT, PartKey, Policy};
 use emls::step::{KeySigner, drive};
 use emls::tree::LeafIndex;
 use emls::{Env, Error};
-use emls_codec::{DecodeError, DecodeErrorKind, Encode, decode_exact};
+use emls_codec::{DecodeError, DecodeErrorKind, Encode, Reader, Writer, decode_exact};
 use emls_crypto::{CryptoProvider, SignaturePrivateKey, SuiteOps};
 use emls_crypto_rustcrypto::RustCryptoProvider;
 use emls_extensions::content::{
@@ -392,6 +395,64 @@ fn update(component_id: ComponentId, op: AppDataOperation) -> Proposal {
     }
 }
 
+/// Sends `proposal` from `member`, returning the message and the
+/// reference it is cached under.
+fn send_with_ref(
+    env: &Env<'_>,
+    rng: &mut TestRng,
+    member: &mut Member,
+    proposal: Proposal,
+) -> (MlsMessage, ProposalRef) {
+    let unsigned = member
+        .group
+        .frame_proposal(env, proposal, WireFormat::PUBLIC_MESSAGE, Vec::new())
+        .expect("frames");
+    let signature = ops()
+        .sign(&member.sig, &unsigned.request().content)
+        .expect("signs");
+    let sent = member
+        .group
+        .send(env, rng, unsigned, signature, 0)
+        .expect("sends");
+    (
+        sent.message,
+        sent.proposal_ref.expect("a proposal's reference"),
+    )
+}
+
+/// A body parser for a test that needs a one-byte malformed add-on
+/// proposal in a cache: it accepts one byte, leaving its meaning to the
+/// handler.
+fn one_byte_body(r: &mut Reader<'_>) -> core::result::Result<(), DecodeError> {
+    let _ = r.u8()?;
+    Ok(())
+}
+
+/// Returns a copy of `group` with `cached` at `reference`, bypassing the
+/// checks that would refuse it on receipt. It stands for a proposal that
+/// was valid when cached but is malformed or invalid at commit time.
+fn with_cached(
+    env: &Env<'_>,
+    group: &Group,
+    reference: ProposalRef,
+    cached: CachedProposal,
+) -> Group {
+    let mut store = alloc::collections::BTreeMap::new();
+    group
+        .state()
+        .to_parts()
+        .expect("encodes the state")
+        .apply_to(&mut store);
+    let mut bytes = alloc::vec![PART_FORMAT];
+    bytes.extend_from_slice(&cached.to_bytes().expect("encodes the cached proposal"));
+    store.insert(PartKey::Proposal(reference), bytes);
+    Group::from_parts(
+        store.iter().map(|(key, value)| (key, value.as_slice())),
+        env.registry,
+    )
+    .expect("the injected state decodes")
+}
+
 /// An AppEphemeral proposal carrying `data` for `component_id`.
 fn ephemeral(component_id: ComponentId, data: &[u8]) -> Proposal {
     Proposal::Other {
@@ -462,6 +523,97 @@ fn updates_apply_in_order_without_a_path() {
         .process(&env, &out.message, &NoPsks)
         .expect("Bob follows");
     assert_eq!(log_state(&bob.group), None);
+}
+
+/// Cached AppDataUpdates for one component are committed in arrival order
+/// in all-or-error mode, so the component sees them in that order, not in
+/// ProposalRef order. The proposal with the larger reference is delivered
+/// first.
+#[test]
+fn cached_app_data_updates_commit_in_arrival_order() {
+    let registry = registry();
+    let env = Env {
+        crypto: &RustCryptoProvider,
+        registry: &registry,
+        now: 1,
+    };
+    let rng = &mut TestRng::new(35);
+    let (mut alice, mut bob) = alice_and_bob(&env, rng, Extensions(vec![dictionary(&[LOG], None)]));
+    let (a_message, a_ref) = send_with_ref(
+        &env,
+        rng,
+        &mut bob,
+        update(LOG, AppDataOperation::Update(b"first,".to_vec())),
+    );
+    let (b_message, b_ref) = send_with_ref(
+        &env,
+        rng,
+        &mut bob,
+        update(LOG, AppDataOperation::Update(b"second".to_vec())),
+    );
+    let (first_message, first_ref, first, second_message, second_ref, second) = if a_ref > b_ref {
+        (a_message, a_ref, b"first,", b_message, b_ref, b"second")
+    } else {
+        (b_message, b_ref, b"second", a_message, a_ref, b"first,")
+    };
+    for message in [&first_message, &second_message] {
+        assert!(matches!(
+            alice.group.process(&env, message, &NoPsks),
+            Ok((Received::Proposal { .. }, _))
+        ));
+    }
+    let arrived: Vec<_> = alice
+        .group
+        .state()
+        .proposals_in_arrival_order()
+        .map(|(reference, _)| reference.clone())
+        .collect();
+    assert_eq!(arrived, [first_ref.clone(), second_ref.clone()]);
+
+    let step = alice
+        .group
+        .commit(
+            &env,
+            rng,
+            CommitOptions {
+                cached_proposal_mode: CachedProposalMode::AllOrError,
+                ..CommitOptions::default()
+            },
+            &NoPsks,
+        )
+        .expect("the whole cached list is valid");
+    let out = drive(
+        step,
+        &env,
+        rng,
+        &KeySigner {
+            ops: ops(),
+            key: &alice.sig,
+        },
+    )
+    .expect("commits");
+    assert!(out.skipped.is_empty());
+    let references: Vec<_> = commit_of(&out.message)
+        .proposals
+        .into_iter()
+        .map(|proposal| match proposal {
+            ProposalOrRef::Reference(reference) => reference,
+            ProposalOrRef::Proposal(_) => panic!("cached proposals go by reference"),
+        })
+        .collect();
+    assert_eq!(references, [first_ref, second_ref]);
+
+    let expected = [first.as_slice(), second.as_slice()].concat();
+    let _ = bob
+        .group
+        .process(&env, &out.message, &NoPsks)
+        .expect("Bob follows");
+    let _ = alice.group.merge(out.staged).expect("merges");
+    assert_eq!(
+        log_state(&alice.group).as_deref(),
+        Some(expected.as_slice())
+    );
+    assert_eq!(log_state(&bob.group), log_state(&alice.group));
 }
 
 /// A component's `update_in` sees the group before the commit: a commit
@@ -1190,6 +1342,211 @@ fn refused_by_add_on<T: core::fmt::Debug>(result: emls::Result<T>, what: &str) {
     );
 }
 
+/// An external joiner carries an AppDataUpdate by value: the commit it
+/// sends names the update as a proposal, not as a reference, and Bob,
+/// who was already a member, applies the same update from the encoded
+/// commit. This is the open-join path of MIMI, where the joiner adds
+/// itself to the participant list in its own external commit.
+#[test]
+fn an_external_joiner_commits_app_data_updates_by_value() {
+    let registry = registry();
+    let env = Env {
+        crypto: &RustCryptoProvider,
+        registry: &registry,
+        now: 1,
+    };
+    let rng = &mut TestRng::new(41);
+    let (alice, mut bob) = alice_and_bob(
+        &env,
+        rng,
+        Extensions(vec![dictionary(&[LOG], Some(b"alice;"))]),
+    );
+    let info = drive(
+        alice
+            .group
+            .frame_group_info(&env, emls::group::RatchetTreeExtension::Included)
+            .expect("frames a GroupInfo"),
+        &env,
+        rng,
+        &KeySigner {
+            ops: ops(),
+            key: &alice.sig,
+        },
+    )
+    .expect("signs the GroupInfo");
+
+    let (dave_sig, dave_public) = ops().signature_key_pair(rng).expect("key generation");
+    let update = update(LOG, AppDataOperation::Update(b"dave;".to_vec()));
+    let step = Group::join_external(
+        &env,
+        rng,
+        &info,
+        None,
+        ExternalJoinParams {
+            credential: credential("dave"),
+            signature_key: dave_public,
+            capabilities: capabilities(),
+            leaf_extensions: Extensions(vec![leaf_support(&[LOG, STAMP], &[]).expect("encodes")]),
+            resync: None,
+            authenticated_data: Vec::new(),
+            policy: Policy::default(),
+            pending: Vec::new(),
+            proposals: vec![update.clone()],
+            psks: Vec::new(),
+            encryption_key_seed: None,
+            first_path_secret: None,
+            external_init: None,
+        },
+        &NoPsks,
+    )
+    .expect("the external join accepts the by-value AppDataUpdate");
+    let joined = drive(
+        step,
+        &env,
+        rng,
+        &KeySigner {
+            ops: ops(),
+            key: &dave_sig,
+        },
+    )
+    .expect("Dave joins");
+
+    let commit = commit_of(&joined.message);
+    assert!(commit.proposals.iter().any(|p| matches!(
+        p,
+        ProposalOrRef::Proposal(p) if p == &update
+    )));
+    assert_eq!(
+        log_state(&joined.group).as_deref(),
+        Some(&b"alice;dave;"[..])
+    );
+
+    // The message that goes on the wire decodes strictly and Bob applies
+    // the update from it, ending in the same context as the joiner.
+    let wire = joined.message.to_bytes().expect("encodes");
+    let decoded: MlsMessage = registry.decode(&wire).expect("the commit decodes");
+    let (received, _) = bob
+        .group
+        .process(&env, &decoded, &NoPsks)
+        .expect("Bob follows the external commit");
+    let Received::Commit {
+        external,
+        proposals,
+        ..
+    } = &received
+    else {
+        panic!("an external commit")
+    };
+    assert!(external);
+    assert!(proposals.iter().any(|p| p.sender == Sender::NewMemberCommit
+        && p.reference.is_none()
+        && p.proposal == update));
+    assert_eq!(bob.group.state().context(), joined.group.state().context());
+    assert_eq!(log_state(&bob.group).as_deref(), Some(&b"alice;dave;"[..]));
+}
+
+/// The by-value proposals of an external join are checked before anything
+/// is signed: a malformed AppDataUpdate body, including one with trailing
+/// bytes after a valid encoding, is refused as malformed input, and an
+/// add-on proposal that may only be committed by reference is refused
+/// rather than put in the commit.
+#[test]
+fn an_external_join_validates_its_by_value_proposals() {
+    let registry = registry();
+    let env = Env {
+        crypto: &RustCryptoProvider,
+        registry: &registry,
+        now: 1,
+    };
+    let rng = &mut TestRng::new(42);
+    let (alice, _) = alice_and_bob(
+        &env,
+        rng,
+        Extensions(vec![dictionary(&[LOG], Some(b"alice;"))]),
+    );
+    let info = drive(
+        alice
+            .group
+            .frame_group_info(&env, emls::group::RatchetTreeExtension::Included)
+            .expect("frames a GroupInfo"),
+        &env,
+        rng,
+        &KeySigner {
+            ops: ops(),
+            key: &alice.sig,
+        },
+    )
+    .expect("signs the GroupInfo");
+
+    let (_, dave_public) = ops().signature_key_pair(rng).expect("key generation");
+    let mut join = |proposals: Vec<Proposal>| {
+        Group::join_external(
+            &env,
+            rng,
+            &info,
+            None,
+            ExternalJoinParams {
+                credential: credential("dave"),
+                signature_key: dave_public.clone(),
+                capabilities: capabilities(),
+                leaf_extensions: Extensions(vec![
+                    leaf_support(&[LOG, STAMP], &[]).expect("encodes"),
+                ]),
+                resync: None,
+                authenticated_data: Vec::new(),
+                policy: Policy::default(),
+                pending: Vec::new(),
+                proposals,
+                psks: Vec::new(),
+                encryption_key_seed: None,
+                first_path_secret: None,
+                external_init: None,
+            },
+            &NoPsks,
+        )
+    };
+    let valid = AppDataUpdate {
+        component_id: LOG,
+        op: AppDataOperation::Update(b"dave;".to_vec()),
+    }
+    .to_bytes()
+    .expect("encodes");
+    let mut trailing = valid;
+    trailing.push(0);
+    // An unknown operation, a non-minimal length varint and trailing
+    // bytes are all refused by the codec, not passed to the component.
+    let mut non_minimal = alloc::vec![0x80, 0x00, 1, 0x40, 0x05];
+    non_minimal.extend_from_slice(b"dave;");
+    for body in [
+        vec![0],
+        vec![0xff],
+        alloc::vec![0x80, 0x00, 3],
+        non_minimal,
+        trailing,
+    ] {
+        let result = join(vec![Proposal::Other {
+            proposal_type: APP_DATA_UPDATE,
+            body,
+        }]);
+        assert!(matches!(result, Err(Error::Decode(_))), "{result:?}");
+    }
+
+    let result = join(vec![update(LOG, AppDataOperation::Update(b"bad".to_vec()))]);
+    assert!(
+        matches!(result, Err(Error::Check(Check::AddOnRule(_)))),
+        "{result:?}"
+    );
+
+    let result = join(vec![Proposal::Other {
+        proposal_type: emls_extensions::SELF_REMOVE,
+        body: Vec::new(),
+    }]);
+    assert!(
+        matches!(result, Err(Error::Check(Check::ProposalByValue))),
+        "{result:?}"
+    );
+}
+
 /// Draft §4.9: with `safe_aad` in the group context, "the entire
 /// authenticated_data field is framed as a SafeAAD struct", on every
 /// path a message's `authenticated_data` is sent or read. Data that is
@@ -1335,6 +1692,7 @@ fn safe_aad_is_checked_on_every_path() {
         encryption_key_seed: None,
         first_path_secret: None,
         external_init: None,
+        proposals: Vec::new(),
     };
     refused_by_add_on(
         Group::join_external(&env, rng, &info, None, dave(NOT_SAFE_AAD, vec![]), &NoPsks),
@@ -1945,8 +2303,9 @@ fn a_path_leaf_is_checked_against_the_context_before_the_commit() {
 /// A cached proposal that only a component's epoch check refuses is left
 /// out of a default commit and reported as skipped, like any other
 /// invalid cached proposal (RFC 9420 §12.4), rather than failing every
-/// commit in the epoch. Bob proposes two log updates: a short one, and
-/// one the update accepts but that leaves the log too long. Alice's
+/// commit in the epoch. All-or-error mode refuses the whole Commit
+/// instead. Bob proposes two log updates: a short one, and one the
+/// update accepts but that leaves the log too long. Alice's default
 /// commit carries the short one, and Bob follows it.
 #[test]
 fn a_cached_proposal_the_epoch_check_refuses_is_skipped() {
@@ -1981,6 +2340,23 @@ fn a_cached_proposal_the_epoch_check_refuses_is_skipped() {
             .process(&env, &message, &NoPsks)
             .expect("Alice caches it");
     }
+    let refused = alice
+        .group
+        .commit(
+            &env,
+            rng,
+            CommitOptions {
+                cached_proposal_mode: CachedProposalMode::AllOrError,
+                ..CommitOptions::default()
+            },
+            &NoPsks,
+        )
+        .map(drop);
+    assert_eq!(
+        refused,
+        Err(Error::Check(Check::AddOnRule(LOG_TOO_LONG.into())))
+    );
+
     let out = alice.commit(&env, rng, vec![]).expect("commits");
     assert_eq!(out.skipped.len(), 1);
     let _ = bob
@@ -1990,6 +2366,59 @@ fn a_cached_proposal_the_epoch_check_refuses_is_skipped() {
     let _ = alice.group.merge(out.staged).expect("merges");
     assert_eq!(log_state(&alice.group).as_deref(), Some(&b"abc"[..]));
     assert_eq!(log_state(&bob.group), log_state(&alice.group));
+}
+
+/// A malformed add-on proposal that reached the cache is not silently
+/// dropped by an all-or-error commit: the codec error fails the whole
+/// Commit. The default commit still falls back to the empty list and
+/// reports the malformed proposal as skipped.
+#[test]
+fn a_malformed_cached_proposal_fails_an_all_or_error_commit() {
+    let mut registry = registry();
+    // Let the malformed body into the cache; the AppDataUpdate handler
+    // still decodes it strictly when it applies.
+    registry.register_proposal(APP_DATA_UPDATE, one_byte_body);
+    let env = Env {
+        crypto: &RustCryptoProvider,
+        registry: &registry,
+        now: 1,
+    };
+    let rng = &mut TestRng::new(36);
+    let (mut alice, _bob) = alice_and_bob(&env, rng, Extensions(vec![dictionary(&[LOG], None)]));
+    let reference = ProposalRef(vec![0x42; 32]);
+    let mut body = Writer::new();
+    Sender::Member(LeafIndex(1))
+        .encode(&mut body)
+        .expect("encodes the sender");
+    Proposal::Other {
+        proposal_type: APP_DATA_UPDATE,
+        body: vec![0xff],
+    }
+    .encode(&mut body)
+    .expect("encodes the malformed proposal");
+    body.u32(1);
+    let cached: CachedProposal = env
+        .registry
+        .decode(&body.into_bytes())
+        .expect("the permissive parser admits it");
+    alice.group = with_cached(&env, &alice.group, reference.clone(), cached);
+
+    let refused = alice
+        .group
+        .commit(
+            &env,
+            rng,
+            CommitOptions {
+                cached_proposal_mode: CachedProposalMode::AllOrError,
+                ..CommitOptions::default()
+            },
+            &NoPsks,
+        )
+        .map(drop);
+    assert!(matches!(refused, Err(Error::Decode(_))), "{refused:?}");
+
+    let out = alice.commit(&env, rng, Vec::new()).expect("the fallback");
+    assert_eq!(out.skipped, [reference]);
 }
 
 /// A component that implements neither `update` nor `update_in` refuses

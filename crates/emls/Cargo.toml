@@ -20,11 +20,15 @@ thiserror = { workspace = true }
 subtle = { workspace = true }
 
 [dev-dependencies]
+emls-codec = { workspace = true, features = ["std"] }
 emls-test-vectors = { workspace = true }
 emls-crypto-rustcrypto = { workspace = true }
 getrandom = { workspace = true, features = ["sys_rng"] }
 proptest = { workspace = true }
 stats_alloc = { workspace = true }
+# To re-encode an ECDSA signature in signature_reencoding.rs. Already in
+# the tree through emls-crypto-rustcrypto, so this adds nothing to build.
+p256 = "0.14"
 
 [lints]
 workspace = true

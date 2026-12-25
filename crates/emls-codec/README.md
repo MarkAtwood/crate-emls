@@ -8,6 +8,11 @@ implementation of the Messaging Layer Security protocol
 ([RFC 9420](https://www.rfc-editor.org/rfc/rfc9420)) in Rust. The crate
 documentation is on [docs.rs](https://docs.rs/emls-codec).
 
+The optional `tls-codec` feature adds a bounded `std::io::Read` boundary
+for MIMI-style tls_codec 0.5 structures that embed an MLS value with
+fields following it. It uses the strict decoder above and never
+`DeserializeBytes`; see the crate documentation.
+
 **Status: early (0.x) and unaudited.** The API may change between minor
 versions.
 

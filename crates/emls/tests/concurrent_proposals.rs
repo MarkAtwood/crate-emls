@@ -13,8 +13,10 @@ extern crate alloc;
 mod common;
 
 use common::{Member, SUITE, agree, commit, deliver, key_package, ops, propose, three};
-use emls::group::{CommitOptions, LeafChange, Received};
-use emls::messages::{MlsMessage, Proposal, ProtocolVersion, ReInit, WireFormat};
+use emls::group::{CachedProposalMode, CommitOptions, LeafChange, Received};
+use emls::messages::{
+    MlsMessage, PreSharedKeyId, Proposal, ProposalRef, ProtocolVersion, Psk, ReInit, WireFormat,
+};
 use emls::registry::Registry;
 use emls::step::{KeySigner, drive};
 use emls::tree::LeafIndex;
@@ -29,6 +31,152 @@ fn env(registry: &Registry) -> Env<'_> {
         registry,
         now: 1,
     }
+}
+
+/// Sends `proposal` from `member`, returning the message and the
+/// reference it is cached under.
+fn propose_with_ref(
+    env: &Env<'_>,
+    rng: &mut TestRng,
+    member: &mut Member,
+    proposal: Proposal,
+) -> (MlsMessage, ProposalRef) {
+    let unsigned = member
+        .group
+        .frame_proposal(env, proposal, WireFormat::PUBLIC_MESSAGE, Vec::new())
+        .expect("frames");
+    let signature = ops()
+        .sign(&member.sig, &unsigned.request().content)
+        .expect("signs");
+    let sent = member
+        .group
+        .send(env, rng, unsigned, signature, 0)
+        .expect("sends");
+    member.persist(&sent.changes, env.registry);
+    (
+        sent.message,
+        sent.proposal_ref.expect("a proposal's reference"),
+    )
+}
+
+/// Cached proposals are exposed in arrival order, not reference order:
+/// the proposal Alice receives second, whose reference sorts first, is
+/// second in arrival order and first in reference order.
+#[test]
+fn cached_proposals_are_listed_in_arrival_order() {
+    let registry = Registry::new();
+    let env = env(&registry);
+    let rng = &mut TestRng::new(70);
+    let [mut alice, mut bob, mut carol] = three(&env, rng);
+    let (bob_message, bob_ref) =
+        propose_with_ref(&env, rng, &mut bob, Proposal::Remove(LeafIndex(2)));
+    let (carol_message, carol_ref) =
+        propose_with_ref(&env, rng, &mut carol, Proposal::Remove(LeafIndex(1)));
+
+    // Deliver the larger reference first, so reference order and arrival
+    // order are opposites.
+    let (first_message, first_ref, second_message, second_ref) = if bob_ref > carol_ref {
+        (bob_message, bob_ref, carol_message, carol_ref)
+    } else {
+        (carol_message, carol_ref, bob_message, bob_ref)
+    };
+    for message in [&first_message, &second_message] {
+        assert!(matches!(
+            deliver(&env, &mut alice, message),
+            Received::Proposal { .. }
+        ));
+    }
+
+    let arrived: Vec<_> = alice
+        .group
+        .state()
+        .proposals_in_arrival_order()
+        .map(|(reference, cached)| (reference.clone(), cached.arrival))
+        .collect();
+    assert_eq!(arrived, [(first_ref.clone(), 1), (second_ref.clone(), 2)]);
+    let by_reference: Vec<_> = alice
+        .group
+        .state()
+        .proposals()
+        .map(|(reference, _)| reference.clone())
+        .collect();
+    assert_eq!(by_reference, [second_ref, first_ref]);
+}
+
+/// All-or-fail mode does not fall back to a largest valid subset: two
+/// cached Removes of one member fail the whole Commit, where the default
+/// mode keeps one and reports the other as skipped.
+#[test]
+fn all_or_error_mode_fails_on_conflicting_cached_proposals() {
+    let registry = Registry::new();
+    let env = env(&registry);
+    let rng = &mut TestRng::new(71);
+    let [mut alice, _bob, mut carol] = three(&env, rng);
+    let _from_alice = propose(&env, rng, &mut alice, Proposal::Remove(LeafIndex(1)));
+    let from_carol = propose(&env, rng, &mut carol, Proposal::Remove(LeafIndex(1)));
+    deliver(&env, &mut alice, &from_carol);
+
+    let refused = alice
+        .group
+        .commit_all_cached(&env, rng, CommitOptions::default(), &NoPsks)
+        .map(drop);
+    assert_eq!(
+        refused,
+        Err(emls::Error::Check(emls::error::Check::DuplicateLeafChange))
+    );
+}
+
+/// All-or-error mode does not silently omit a cached PSK the committer
+/// cannot resolve: the default skips it, all-or-error fails the Commit.
+#[test]
+fn all_or_error_mode_does_not_skip_an_unknown_psk() {
+    let registry = Registry::new();
+    let env = env(&registry);
+    let rng = &mut TestRng::new(72);
+    let [mut alice, mut bob, _carol] = three(&env, rng);
+    let id = PreSharedKeyId::with_fresh_nonce(
+        &env,
+        rng,
+        SUITE,
+        Psk::External {
+            psk_id: b"not in NoPsks".to_vec(),
+        },
+    )
+    .expect("a PSK id");
+    let proposal = propose(&env, rng, &mut bob, Proposal::Psk(id));
+    deliver(&env, &mut alice, &proposal);
+
+    let out = drive(
+        alice
+            .group
+            .commit(&env, rng, CommitOptions::default(), &NoPsks)
+            .expect("the default skips the PSK"),
+        &env,
+        rng,
+        &KeySigner {
+            ops: ops(),
+            key: &alice.sig,
+        },
+    )
+    .expect("the default commits the rest");
+    assert_eq!(out.skipped.len(), 1);
+
+    let refused = alice
+        .group
+        .commit(
+            &env,
+            rng,
+            CommitOptions {
+                cached_proposal_mode: CachedProposalMode::AllOrError,
+                ..CommitOptions::default()
+            },
+            &NoPsks,
+        )
+        .map(drop);
+    assert_eq!(
+        refused,
+        Err(emls::Error::Check(emls::error::Check::PskUnknown))
+    );
 }
 
 /// Alice and Carol both propose removing Bob, and each sees the other's

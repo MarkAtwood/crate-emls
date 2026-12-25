@@ -52,6 +52,91 @@ NIST ACVP vectors for ML-KEM and ML-DSA, the draft-ietf-hpke-pq vectors
 and RFC 9180's DHKEM(X448) vectors; see
 [`docs/threat-model.md`](threat-model.md) §7.1.
 
+### What the vectors' ECDSA signatures look like
+
+The vectors are not signed with the low `s`. At the pin, 567 of the 1203
+distinct ECDSA signatures in them carry `s > n/2` — 47%, which is what a
+signer that does not normalize produces. This is why emls signs with the
+low `s` but does not refuse a high one when verifying: making the
+backend's ECDSA verification strict fails seven tests, over
+`crypto-basics`, `message-protection`, `welcome`, `tree-validation` and
+both `passive-client` files.
+[`docs/threat-model.md`](threat-model.md) §6.2 says what that costs, and
+`emls-crypto-rustcrypto/tests/ecdsa_low_s.rs` keeps a check that the
+constraint still binds.
+
+Signatures are found by scanning each case's hex fields for a DER
+`SEQUENCE` of two `INTEGER`s preceded by its MLS `opaque<V>` length, and
+counted once per `(suite, signature)`:
+
+```python
+import json, glob
+N = {2: 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551,
+     5: 0x01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409,
+     7: 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973}
+SIZE = {2: 32, 5: 66, 7: 48}
+
+def der(b, i):                      # SEQUENCE of two positive INTEGERs at b[i:]
+    if i + 2 > len(b) or b[i] != 0x30: return None
+    if b[i + 1] & 0x80:
+        if b[i + 1] != 0x81 or i + 3 > len(b): return None
+        ln, hdr = b[i + 2], 3
+    else:
+        ln, hdr = b[i + 1], 2
+    end, j, out = i + hdr + ln, i + hdr, []
+    if end > len(b): return None
+    for _ in range(2):
+        if j + 2 > end or b[j] != 0x02 or b[j + 1] == 0: return None
+        v = b[j + 2:j + 2 + b[j + 1]]
+        if len(v) != b[j + 1] or v[0] & 0x80: return None
+        if v[0] == 0 and (len(v) < 2 or not v[1] & 0x80): return None
+        out.append(int.from_bytes(v, 'big')); j += 2 + b[j + 1]
+    return (*out, end - i) if j == end else None
+
+def blobs(x):
+    if isinstance(x, str):
+        try: yield bytes.fromhex(x)
+        except ValueError: pass
+    elif isinstance(x, dict):
+        for v in x.values(): yield from blobs(v)
+    elif isinstance(x, list):
+        for v in x: yield from blobs(v)
+
+seen = {}
+for f in glob.glob('testdata/mls-implementations/test-vectors/*.json'):
+    d = json.load(open(f))
+    for case in (d if isinstance(d, list) else [d]):
+        cs = case.get('cipher_suite')
+        if cs not in N: continue
+        for b in blobs(case):
+            for i in range(len(b)):
+                p = der(b, i)
+                if not p: continue
+                r, s, total = p
+                if not (0 < r < N[cs] and 0 < s < N[cs]): continue
+                if not (2 * SIZE[cs] + 4 <= total <= 2 * SIZE[cs] + 9): continue
+                if i < 2: continue
+                hdr = (b[i - 2] << 8) | b[i - 1]     # the opaque<V> length
+                if hdr >> 14 == 1 and hdr & 0x3fff == total:
+                    seen[cs, b[i:i + total]] = s > N[cs] // 2
+print(sum(seen.values()), 'high of', len(seen))
+```
+
+The three `crypto-basics` `sign_with_label` signatures are not in that
+count: they are bare hex, with no length prefix to match. One of the
+three, P-384's, carries the high `s`.
+
+The scan sees only what is in the clear, so it is a floor. A `GroupInfo`
+signature travels inside an encrypted `Welcome`, and a signature inside
+a `PrivateMessage` is likewise out of reach, while a client replaying
+the vectors decrypts both and verifies them. That is the likely reason
+Ronald Peters reports 481 distinct high-`s` signatures from replaying
+the `welcome`, `tree-validation` and `passive-client` vectors where this
+scan finds 397 in the same three: his count is of signatures a verifier
+meets, this one of signatures a reader can see. His other figure, 5 of
+the 9 that can be checked standalone — 1 of 3 in `crypto-basics` and 4
+of 6 in `message-protection` — this reproduces exactly.
+
 Test vectors check that emls computes the same bytes as the
 implementations that generated them. They do not check that emls refuses
 what it must refuse; the next two sections cover that.

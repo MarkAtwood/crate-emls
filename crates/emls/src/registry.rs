@@ -1218,7 +1218,7 @@ pub(crate) fn parse_body(
         .context::<Registry>()
         .and_then(lookup)
         .ok_or(unsupported)?;
-    let start = r.rest();
+    let start = r.offset();
     parser(r)?;
-    Ok(start[..start.len() - r.remaining()].to_vec())
+    Ok(r.consumed_since(start)?.to_vec())
 }

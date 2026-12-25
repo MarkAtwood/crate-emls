@@ -165,7 +165,10 @@ creates and adds two bcmls members, who commit with paths as
 PublicMessage and PrivateMessage while emls commits privately and
 removes one; bcmls creates and adds an emls member, which adds a bcmls
 member and commits a bcmls Update and a bcmls Remove proposal by
-reference; external joins both ways. Also the post-quantum suites: bcmls
+reference; external joins both ways. Also `VerifyWithLabel` on its own,
+with no group, to put the same Ed25519 signature to both verification
+rules and the two encodings of one ECDSA signature to both sides (see
+Findings). Also the post-quantum suites: bcmls
 implements all eleven of draft-ietf-mls-pq-ciphersuites-08 under
 private-use code points 0xf001-0xf00b, in the draft's order, and the
 emls side answers to each with its suite of the same algorithms. In
@@ -363,6 +366,91 @@ rather than matched.
 
 ## Findings
 
+- An ECDSA signature can be re-encoded by whoever relays it, and emls
+  and bcmls 1.87 both accept either form. ECDSA is unforgeable but not
+  strongly unforgeable: `(r, s)` and `(r, n - s)` both satisfy the
+  verification equation, and neither implementation has a rule about
+  `s`. RFC 9420 §8.2 puts the signature in
+  `ConfirmedTranscriptHashInput`, so a member given the re-encoded copy
+  of a commit derives a different epoch than the committer confirmed and
+  refuses the commit. `emls/tests/signature_reencoding.rs` follows that
+  through a group: a member's own PublicMessage is caught by the
+  membership tag first (`Check::MembershipTag`), while an external
+  commit, which carries no membership tag (§6.1), passes the signature
+  check and is caught by the confirmation tag
+  (`Check::ConfirmationTag`). So a relay holding no key material can
+  partition a group, leaving the member it fed the copy at its old epoch
+  until it is given the bytes that were signed; it cannot fork the group
+  into two live states. Unlike the Ed25519 case below this needs no
+  disagreement between implementations, and emls does it to emls.
+  `ecdsa_signatures_are_malleable_and_both_sides_accept_both_forms`
+  shows both sides accepting both encodings in suite 0x0002. emls
+  normalizes what it signs, so it never produces the second encoding
+  itself; RustCrypto leaves `s` as produced for the NIST curves, which
+  would make about half of them the high one, and the backend flips
+  those (`emls-crypto-rustcrypto/tests/ecdsa_low_s.rs`). That is the
+  "signers emit `s <= n/2`" half of the mitigation proposed on the MLS
+  list; the other half is a rule on the verifying side, which emls does
+  not have, because RFC 9420 states none and because the working group's
+  own test vectors are reported to carry high-`s` signatures, which a
+  verifier refusing them would fail (Ronald Peters on the MLS list,
+  2026-11-30; not yet checked against `testdata/`). Nothing is reported upstream: the RFC
+  asks for neither low-s signing nor high-s refusal.
+- bcmls 1.87 accepts an Ed25519 signature that emls refuses, and the
+  difference can split a group. RFC 8032 §5.1.7 lets a verifier check
+  either `[S]B = R + [k]A` (cofactorless) or `[8][S]B = [8]R + [8][k]A`
+  (cofactored); the two differ exactly when the difference is a
+  non-identity point of small order. emls verifies through
+  ed25519-dalek's `verify_strict`, which is cofactorless; Bouncy Castle
+  is cofactored. `bcmls_accepts_an_ed25519_signature_emls_refuses`
+  crafts the case: a public key that is an honest key plus a point of
+  order 8, with `S` computed for that key, so the verification
+  difference is `-[k]T`. Neither the key nor `R` is itself of small
+  order, so refusing small-order points does not settle it, and the test
+  checks both equations itself before either implementation sees the
+  signature. A member that signs this way has one half of a group accept
+  its commit and the other refuse, so the two halves confirm different
+  transcripts. Both behaviours are permitted by RFC 9420, which names no
+  rule, so this is recorded rather than reported upstream: it is the
+  working group's to settle, and is under discussion on the MLS list as
+  "Signature verification can split an MLS group: ECDSA malleability and
+  divergent EdDSA verification rules" (Ronald Peters, 2026-11-24 onward,
+  no consensus as of 2026-12-24). The test verifies an ordinary emls
+  signature through bcmls first, so a failure cannot be the two building
+  different `SignContent`.
+
+  Bouncy Castle is alone in this. Every implementation here was put the
+  same signature, so that which rule is the common one is settled by
+  measurement and not by reading the libraries:
+
+  | Implementation | Verifies | The signature |
+  |----------------|----------|---------------|
+  | emls | cofactorless | refused |
+  | OpenMLS 0.9.2 | cofactorless | refused |
+  | OpenMLS 0.10 | cofactorless | refused |
+  | mls-rs 0.58 | cofactorless | refused |
+  | MLSpp | cofactorless | refused |
+  | tmc/mls | cofactorless | refused |
+  | ts-mls 2.0.0 | cofactorless | refused |
+  | mls-kmp 1.6.0 | cofactorless | refused |
+  | bcmls 1.87 | cofactored | **accepted** |
+
+  The vector is one key and one signature, reused by every test: an
+  honest key plus a point of order 8, with `S` computed for it, over a
+  `LeafNodeTBS`. Each test first puts an ordinary signature over the
+  same content to the same code path, so a refusal is a judgement on
+  the signature rather than a mis-built request. The Rust peers are
+  asked through their own crypto providers
+  (`interop/{openmls,mls-rs}/tests/ed25519_cofactor.rs`) and the rest
+  through their drivers' `verify-label`, which is
+  `VerifyWithLabel` with no client and no group.
+
+  Two things follow. A fork needs a cofactored verifier in the group,
+  so the exposure is smaller than the bare divergence suggests; and if
+  the working group picks a rule, cofactorless is what the field
+  already does. mls-kmp carries its own Ed25519
+  (`com.vitorpamplona.crypto.curve25519`) rather than Bouncy Castle's,
+  which is why it does not follow bcmls.
 - bcmls 1.87 applies a Commit without the proposals it refers to by
   reference but the member never received: `Group.mustResolve` skips a
   reference it cannot resolve. A member that missed a ReInit proposal

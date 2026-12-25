@@ -530,6 +530,25 @@ impl SigAlg {
     }
 
     /// Signs `message`.
+    ///
+    /// An ECDSA signature is normalized to the lower of the two `s`
+    /// values that satisfy the verification equation, so that what this
+    /// backend signs has one encoding. RustCrypto leaves `s` as RFC 6979
+    /// produced it for the NIST curves, which would make about half of
+    /// them the high one.
+    ///
+    /// This does not make an ECDSA signature unre-encodable, and is not
+    /// meant to: anyone relaying a signed message can still replace `s`
+    /// with `n - s`, and `verify` accepts either, as every verifier known
+    /// to interoperate does. A member given the re-encoded copy of a
+    /// commit refuses it rather than applying it, since RFC 9420 §8.2
+    /// covers the signature in `ConfirmedTranscriptHashInput` and the
+    /// member then derives a different epoch than the committer
+    /// confirmed, so the cost is a partitioned group and not a forked
+    /// one (`emls/tests/signature_reencoding.rs`). Refusing a high `s`
+    /// outright is a verifier rule RFC 9420 does not state and the MLS
+    /// working group has not agreed; normalizing here is the half that
+    /// costs nothing and is what any such rule would require of a signer.
     pub(crate) fn sign(
         self,
         private_key: &SignaturePrivateKey,
@@ -540,7 +559,7 @@ impl SigAlg {
             let sk = c::ecdsa::SigningKey::from_slice(private_key.as_bytes())
                 .map_err(|_| CryptoError::InvalidKey)?;
             let sig: c::ecdsa::Signature = sk.sign(message);
-            Ok(sig.to_der().as_bytes().to_vec())
+            Ok(sig.normalize_s().to_der().as_bytes().to_vec())
         }, ed25519 => {
             use ed25519_dalek::Signer;
             let seed: &[u8; 32] = private_key.as_bytes().try_into().map_err(|_| CryptoError::InvalidKey)?;

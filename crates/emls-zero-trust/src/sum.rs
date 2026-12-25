@@ -18,7 +18,7 @@ use emls_crypto::{HpkeCiphertext, HpkePrivateKey, RandomSource, SuiteOps};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::Error;
-use crate::pk_run::{Check, Next, PkRunState, Profile, RoundKind};
+use crate::pk_run::{Check, Next, PkRunState, Profile, Round, RoundKind};
 
 /// The profile's number.
 pub const SECURE_SUM: u16 = 1;
@@ -96,13 +96,13 @@ impl Profile for SecureSum {
         SECURE_SUM
     }
 
-    fn open(&self, parameters: &[u8], _participants: usize) -> Result<RoundKind, Refusal> {
+    fn open(&self, parameters: &[u8], _participants: usize) -> Result<Round, Refusal> {
         let p: SumParameters =
             emls_codec::decode_exact(parameters).map_err(|_| "malformed SumParameters")?;
         if !(1..=MAX_LENGTH).contains(&p.length) {
             return Err("a vector length out of range".into());
         }
-        Ok(RoundKind::Open)
+        Ok(Round::all(RoundKind::Open))
     }
 
     fn check(
@@ -193,8 +193,8 @@ impl Profile for SecureSum {
 
     fn close(&self, run: &PkRunState) -> Result<Next, Refusal> {
         Ok(match run.rounds.len() {
-            1 => Next::Round(RoundKind::Open),
-            2 => Next::Round(RoundKind::Sealed),
+            1 => Next::Round(Round::all(RoundKind::Open)),
+            2 => Next::Round(Round::all(RoundKind::Sealed)),
             _ => Next::Done,
         })
     }

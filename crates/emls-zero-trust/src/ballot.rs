@@ -19,7 +19,7 @@ use subtle::{Choice, ConditionallySelectable};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Error;
-use crate::pk_run::{Check, Next, PkRunState, Profile, RoundKind};
+use crate::pk_run::{Check, Next, PkRunState, Profile, Round, RoundKind};
 use crate::ristretto::{
     Element, ScalarBytes, check_key, element, hash_to_scalar, identity, point, prove_key,
     random_nonzero, random_scalar, scalar,
@@ -35,10 +35,10 @@ pub const ANONYMOUS_VETO: u16 = 4;
 pub const MAX_OPTIONS: u8 = 32;
 
 /// The ballot profile's HashToScalar prefix.
-const BALLOT_PREFIX: &[u8] = b"MLS ZT ballot ";
+const BALLOT_PREFIX: &[u8] = b"ballot-";
 
 /// The veto profile's HashToScalar prefix.
-const VETO_PREFIX: &[u8] = b"MLS ZT veto ";
+const VETO_PREFIX: &[u8] = b"veto-";
 
 /// The proof context slot of a ballot's sum proof.
 const SUM_SLOT: u8 = 255;
@@ -121,6 +121,10 @@ struct ProofContext<'a> {
     group_id: &'a [u8],
     /// The run's ID.
     run_id: &'a [u8],
+    /// The epoch of the run's [`PkRunState`]. A `run_id` may be reused once
+    /// its run has ended, so without the epoch every proof context of the
+    /// ended run would be one of the new run's.
+    opened: u64,
     /// The prover's leaf.
     leaf_index: u32,
     /// The slot, or [`SUM_SLOT`].
@@ -133,6 +137,7 @@ fn ctx(group_id: &[u8], run: &PkRunState, voter: usize, slot: u8) -> Result<Vec<
     ProofContext {
         group_id,
         run_id: &run.run_id,
+        opened: run.opened,
         leaf_index: run
             .participants
             .get(voter)
@@ -262,13 +267,13 @@ impl Profile for BoardroomBallot {
         BOARDROOM_BALLOT
     }
 
-    fn open(&self, parameters: &[u8], _participants: usize) -> Result<RoundKind, Refusal> {
+    fn open(&self, parameters: &[u8], _participants: usize) -> Result<Round, Refusal> {
         let p: BallotParameters =
             emls_codec::decode_exact(parameters).map_err(|_| "malformed BallotParameters")?;
         if !(1..=MAX_OPTIONS).contains(&p.options) {
             return Err("a number of options out of range".into());
         }
-        Ok(RoundKind::Open)
+        Ok(Round::all(RoundKind::Open))
     }
 
     fn check(
@@ -314,7 +319,7 @@ impl Profile for BoardroomBallot {
         Ok(if any_identity_y(run, slots(options(run)?), ballot_keys)? {
             Next::Failed
         } else {
-            Next::Round(RoundKind::Sealed)
+            Next::Round(Round::all(RoundKind::Sealed))
         })
     }
 }
@@ -616,11 +621,11 @@ impl Profile for AnonymousVeto {
         ANONYMOUS_VETO
     }
 
-    fn open(&self, parameters: &[u8], _participants: usize) -> Result<RoundKind, Refusal> {
+    fn open(&self, parameters: &[u8], _participants: usize) -> Result<Round, Refusal> {
         if !parameters.is_empty() {
             return Err("parameters for the veto, which has none".into());
         }
-        Ok(RoundKind::Open)
+        Ok(Round::all(RoundKind::Open))
     }
 
     fn check(
@@ -649,7 +654,7 @@ impl Profile for AnonymousVeto {
         Ok(if any_identity_y(run, 1, veto_keys)? {
             Next::Failed
         } else {
-            Next::Round(RoundKind::Sealed)
+            Next::Round(Round::all(RoundKind::Sealed))
         })
     }
 }
@@ -786,6 +791,7 @@ mod tests {
         ProofContext {
             group_id: b"group",
             run_id: b"run-1",
+            opened: 7,
             leaf_index: i,
             slot: k,
         }

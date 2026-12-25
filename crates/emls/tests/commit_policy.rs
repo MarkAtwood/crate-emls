@@ -343,6 +343,7 @@ fn a_commit_is_refused_by_its_committer_or_authenticated_data() {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &NoPsks,
         )?;

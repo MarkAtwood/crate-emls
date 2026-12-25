@@ -27,7 +27,7 @@ use emls_extensions::{
     APP_DATA_UPDATE, AppDataOperation, AppDataUpdate, Before, Component, ComponentId,
 };
 
-use crate::run::Full;
+use crate::run::{Full, RunAbort, RunExtension, check_extensions};
 
 /// The public key run component's ID: the draft's private-use value until
 /// IANA assigns one.
@@ -35,6 +35,10 @@ pub const PUBLIC_KEY_RUN: ComponentId = ComponentId(0xF0B2);
 
 /// The label of a participant's signature over its contribution.
 const SIGNED_LABEL: &[u8] = b"pk signed";
+
+/// The label a sender signs an open or an abort with, as in the
+/// commit-reveal component.
+const SENDER_LABEL: &[u8] = b"run sender";
 
 /// Returns the public key run component with `profiles`, for
 /// [`emls_extensions::register`]. A run of a profile not among them is
@@ -67,12 +71,75 @@ pub enum RoundKind {
     Sealed,
 }
 
+/// How many of a round's participants must contribute to close it.
+///
+/// A quorum below every participant lets a run finish without one, which
+/// every threshold construction needs. It also lets the delivery service
+/// choose whose bodies count, by delaying the rest, so a profile may only
+/// use one where every qualifying subset of bodies gives the same result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Quorum {
+    /// Every participant must contribute.
+    All,
+    /// This many participants must contribute. Zero, or more than the
+    /// run has participants, rejects the commit that would open the round.
+    Of(u32),
+}
+
+impl Quorum {
+    /// The number of bodies that closes a round of `participants`
+    /// participants.
+    fn count(self, participants: usize) -> Result<u32, Refusal> {
+        let all = u32::try_from(participants)
+            .map_err(|_| Refusal::from("a run with more than 2^32 participants"))?;
+        match self {
+            Self::All => Ok(all),
+            Self::Of(0) => Err("a round with a quorum of zero".into()),
+            Self::Of(q) if q > all => {
+                Err("a round with a quorum above the participant count".into())
+            }
+            Self::Of(q) => Ok(q),
+        }
+    }
+}
+
+/// A round of a run: how its participants contribute, and how many of
+/// them close it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Round {
+    /// How the round's participants contribute.
+    pub kind: RoundKind,
+    /// How many of them close the round.
+    pub quorum: Quorum,
+}
+
+impl Round {
+    /// A round of `kind` that every participant must contribute to.
+    #[must_use]
+    pub const fn all(kind: RoundKind) -> Self {
+        Self {
+            kind,
+            quorum: Quorum::All,
+        }
+    }
+
+    /// A round of `kind` that `quorum` participants close.
+    #[must_use]
+    pub const fn of(kind: RoundKind, quorum: u32) -> Self {
+        Self {
+            kind,
+            quorum: Quorum::Of(quorum),
+        }
+    }
+}
+
 /// What follows a round that closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Next {
-    /// Another round, of this kind.
-    Round(RoundKind),
+    /// Another round.
+    Round(Round),
     /// Nothing: the run is complete, and its result follows from its
     /// rounds.
     Done,
@@ -119,13 +186,13 @@ pub trait Profile: core::fmt::Debug + Send + Sync {
     fn number(&self) -> u16;
 
     /// Checks the parameters of a run opened with `participants`
-    /// participants, and returns the kind of its first round.
+    /// participants, and returns its first round.
     ///
     /// # Errors
     ///
     /// Returns the reason the parameters are invalid, which rejects the
     /// commit.
-    fn open(&self, parameters: &[u8], participants: usize) -> Result<RoundKind, Refusal>;
+    fn open(&self, parameters: &[u8], participants: usize) -> Result<Round, Refusal>;
 
     /// Checks the body that the participant at position `slot` of the
     /// participants vector contributes to the current round of `run`.
@@ -194,20 +261,32 @@ pub struct PkSlot {
 /// A round (`PkRound`).
 #[derive(Debug, Clone, PartialEq, Eq, emls_codec::Encode, emls_codec::Decode)]
 pub struct PkRound {
+    /// The epoch of the commit that appended the round. For the first
+    /// round this is the run's `opened`.
+    pub opened: u64,
+    /// How many slots with a body close the round, as the profile chose
+    /// when the round was appended.
+    pub quorum: u32,
     /// One slot per participant, in the participants' order.
     pub slots: Vec<PkSlot>,
 }
 
 impl PkRound {
-    /// Whether every slot has a body.
+    /// Whether the round's quorum of slots have a body.
     #[must_use]
     pub fn is_closed(&self) -> bool {
-        self.slots.iter().all(|s| !s.body.is_empty())
+        self.filled(|s| !s.body.is_empty()) >= self.quorum
     }
 
-    /// Whether every slot has a commitment.
+    /// Whether the round's quorum of slots have a commitment.
     fn is_committed(&self) -> bool {
-        self.slots.iter().all(|s| !s.commitment.is_empty())
+        self.filled(|s| !s.commitment.is_empty()) >= self.quorum
+    }
+
+    /// How many slots satisfy `f`, saturating at [`u32::MAX`], which no
+    /// run reaches: a round has one slot per participant.
+    fn filled(&self, f: impl Fn(&PkSlot) -> bool) -> u32 {
+        u32::try_from(self.slots.iter().filter(|s| f(s)).count()).unwrap_or(u32::MAX)
     }
 }
 
@@ -228,6 +307,8 @@ pub struct PkRunState {
     pub parameters: Bytes,
     /// The deadline, in seconds since the Unix epoch.
     pub deadline: u64,
+    /// The run's extensions, as the opener set them.
+    pub extensions: Vec<RunExtension>,
     /// The participants, by increasing leaf index.
     pub participants: Vec<PkParticipant>,
     /// The rounds so far; the last is the current one.
@@ -295,10 +376,20 @@ impl PkRunState {
     }
 
     /// Appends an empty round.
-    fn push_round(&mut self) {
+    /// Appends an empty round of `round`, opened in epoch `opened`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the profile's quorum is invalid for this run,
+    /// which rejects the commit.
+    fn push_round(&mut self, round: Round, opened: u64) -> Result<(), Refusal> {
+        let quorum = round.quorum.count(self.participants.len())?;
         self.rounds.push(PkRound {
+            opened,
+            quorum,
             slots: alloc::vec![PkSlot::default(); self.participants.len()],
         });
+        Ok(())
     }
 }
 
@@ -343,6 +434,8 @@ impl PkRunList {
 /// The parameters of a new run (`PkOpen`).
 #[derive(Debug, Clone, PartialEq, Eq, emls_codec::Encode, emls_codec::Decode)]
 pub struct PkOpen {
+    /// The leaf of the member opening the run, which signs it.
+    pub sender: u32,
     /// The profile.
     pub profile: u16,
     /// What the run decides, in the application's format.
@@ -353,6 +446,11 @@ pub struct PkOpen {
     pub parameters: Bytes,
     /// The deadline, in seconds since the Unix epoch.
     pub deadline: u64,
+    /// The run's extensions. A member refuses an open that carries one,
+    /// because no extension type is defined.
+    pub extensions: Vec<RunExtension>,
+    /// The sender's signature over [`open_content`].
+    pub signature: Bytes,
 }
 
 /// A signed body or commitment (`PkSigned`).
@@ -455,9 +553,8 @@ pub enum PkUpdate {
     Abort {
         /// The run.
         run_id: Bytes,
-        /// Signed evidence that the deadline has passed; empty to rely on
-        /// members' clocks.
-        time_proof: Bytes,
+        /// The signed abort.
+        abort: RunAbort,
     },
 }
 
@@ -514,7 +611,7 @@ impl Encode for PkUpdate {
             Self::Contribute { bodies: v, .. } | Self::Commit { commitments: v, .. } => v.encode(w),
             Self::Reveal { reveals, .. } => reveals.encode(w),
             Self::Complain { complaint, .. } => complaint.encode(w),
-            Self::Abort { time_proof, .. } => w.opaque(time_proof),
+            Self::Abort { abort, .. } => abort.encode(w),
         }
     }
 }
@@ -546,7 +643,7 @@ impl Decode for PkUpdate {
             },
             6 => Self::Abort {
                 run_id,
-                time_proof: r.opaque()?.to_vec(),
+                abort: RunAbort::decode(r)?,
             },
             _ => return Err(r.invalid("PkOperation")),
         })
@@ -589,6 +686,109 @@ struct PkSealInput<'a> {
     nonce: &'a [u8],
     /// The body.
     body: &'a [u8],
+}
+
+/// The fields of a [`PkOpen`] that its signature covers: everything
+/// between `sender` and `signature`.
+#[derive(emls_codec::Encode)]
+struct PkOpenData<'a> {
+    /// The profile.
+    profile: u16,
+    /// What the run decides.
+    context: &'a [u8],
+    /// The participants' leaves, as the open listed them.
+    participants: &'a Vec<u32>,
+    /// The profile's parameters.
+    parameters: &'a [u8],
+    /// The deadline.
+    deadline: u64,
+    /// The run's extensions.
+    extensions: &'a Vec<RunExtension>,
+}
+
+/// Returns the content the opener of `run_id` signs for `open`, in group
+/// `group_id` and epoch `epoch`: the content of `SafeSignWithLabel` with
+/// the label `"run sender"`, over `RunSenderTBS`.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::InvalidLength`] if an input is too long to
+/// encode.
+pub fn open_content(
+    group_id: &[u8],
+    run_id: &[u8],
+    epoch: u64,
+    open: &PkOpen,
+) -> Result<Vec<u8>, CryptoError> {
+    let data = PkOpenData {
+        profile: open.profile,
+        context: &open.context,
+        participants: &open.participants,
+        parameters: &open.parameters,
+        deadline: open.deadline,
+        extensions: &open.extensions,
+    }
+    .to_bytes()
+    .map_err(|_| CryptoError::InvalidLength)?;
+    sender_content(
+        group_id,
+        run_id,
+        epoch,
+        open.sender,
+        PkOperation::Open as u8,
+        &data,
+    )
+}
+
+/// Returns the content the member aborting `run_id` signs for `abort`, in
+/// group `group_id` and epoch `epoch`.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::InvalidLength`] if an input is too long to
+/// encode.
+pub fn abort_content(
+    group_id: &[u8],
+    run_id: &[u8],
+    epoch: u64,
+    abort: &RunAbort,
+) -> Result<Vec<u8>, CryptoError> {
+    sender_content(
+        group_id,
+        run_id,
+        epoch,
+        abort.sender,
+        PkOperation::Abort as u8,
+        &abort.time_proof,
+    )
+}
+
+/// Returns the content the member at `sender` signs for an open or an
+/// abort of `run_id`, under this component's ID.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::InvalidLength`] if an input is too long to
+/// encode.
+fn sender_content(
+    group_id: &[u8],
+    run_id: &[u8],
+    epoch: u64,
+    sender: u32,
+    operation: u8,
+    data: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let tbs = crate::run::SenderTbs {
+        group_id,
+        run_id,
+        epoch,
+        sender,
+        operation,
+        data,
+    }
+    .to_bytes()
+    .map_err(|_| CryptoError::InvalidLength)?;
+    emls_extensions::safe::safe_sign_content(PUBLIC_KEY_RUN, SENDER_LABEL, &tbs)
 }
 
 /// Returns the content the participant at `leaf_index` signs, with its
@@ -739,6 +939,7 @@ fn apply(
     let mut pass = Pass {
         profiles,
         full,
+        epoch: before.context.epoch,
         // A reveal is valid only in a round every participant committed
         // to before the commit.
         committed: list
@@ -762,7 +963,9 @@ fn apply(
             } => pass.commit(list, &run_id, commitments)?,
             PkUpdate::Reveal { run_id, reveals } => pass.reveal(list, &run_id, reveals)?,
             PkUpdate::Complain { run_id, complaint } => pass.complain(list, &run_id, &complaint)?,
-            PkUpdate::Abort { run_id, time_proof } => pass.abort(list, &run_id, &time_proof)?,
+            PkUpdate::Abort { run_id, abort } => {
+                pass.abort(list, *sender, &run_id, &abort, before)?;
+            }
         }
     }
     Ok(pass.outcomes)
@@ -775,6 +978,9 @@ struct Pass<'p> {
     profiles: &'p Profiles,
     /// The checks that need the suite and time, if they run.
     full: Option<Full<'p>>,
+    /// The epoch the commit was sent in, which a round this commit
+    /// appends records as its own.
+    epoch: u64,
     /// The runs, with their round, whose round every participant
     /// committed to before the commit.
     committed: BTreeSet<(Bytes, u32)>,
@@ -807,7 +1013,17 @@ impl Pass<'_> {
         if list.run(&run_id).is_some() {
             return Err("a run ID already in use".into());
         }
+        if list.runs.len() >= crate::run::DEFAULT_MAX_RUNS {
+            return Err("more concurrent runs than the bound allows".into());
+        }
         let profile = self.profiles.get(open.profile)?;
+        check_extensions(&open.extensions)?;
+        crate::run::check_sender(sender, open.sender)?;
+        if let Some(f) = self.full {
+            let content = open_content(f.group_id, &run_id, before.context.epoch, &open)
+                .map_err(|_| "an open too long to sign")?;
+            crate::run::verify_sender(f.ops, before, open.sender, &content, &open.signature)?;
+        }
         let participants: Vec<PkParticipant> =
             crate::run::participants(sender, open.participants, before)?
                 .into_iter()
@@ -816,18 +1032,20 @@ impl Pass<'_> {
                     signature_key,
                 })
                 .collect();
-        profile.open(&open.parameters, participants.len())?;
+        let first = profile.open(&open.parameters, participants.len())?;
+        let opened = before.context.epoch;
         let mut run = PkRunState {
             profile: open.profile,
             run_id,
-            opened: before.context.epoch,
+            opened,
             context: open.context,
             parameters: open.parameters,
             deadline: open.deadline,
+            extensions: open.extensions,
             participants,
             rounds: Vec::new(),
         };
-        run.push_round();
+        run.push_round(first, opened)?;
         list.runs.push(run);
         Ok(())
     }
@@ -886,6 +1104,12 @@ impl Pass<'_> {
         }
         for signed in commitments {
             let run = &mut list.runs[i];
+            if run.current().is_committed() {
+                // The round is sealed: the participants that open their
+                // commitments are fixed, and one more could choose its
+                // body after seeing how many had committed.
+                return Err("a commitment to a round that is already sealed".into());
+            }
             let slot = signed_slot(run, &signed, PkOperation::Commit, self.full)?;
             if !run.current().slots[slot].commitment.is_empty() {
                 return Err("a participant that has already committed".into());
@@ -901,9 +1125,9 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// Opens commitments in the current round of run `run_id`, which every
-    /// participant committed to before the commit, closing the round once
-    /// every participant has revealed.
+    /// Opens commitments in the current round of run `run_id`, which
+    /// reached its quorum of commitments before the commit, closing the
+    /// round once its quorum of participants have revealed.
     fn reveal(
         &mut self,
         list: &mut PkRunList,
@@ -948,8 +1172,8 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// Closes the current round of run `i` if every participant has a
-    /// body in it.
+    /// Closes the current round of run `i` if its quorum of participants
+    /// have a body in it.
     fn close_if_done(
         &mut self,
         profile: &dyn Profile,
@@ -958,7 +1182,7 @@ impl Pass<'_> {
     ) -> Result<(), Refusal> {
         if list.runs[i].current().is_closed() {
             self.closed.insert(list.runs[i].run_id.clone());
-            self.outcomes.push(close(profile, list, i)?);
+            self.outcomes.push(close(profile, list, i, self.epoch)?);
         }
         Ok(())
     }
@@ -1004,12 +1228,18 @@ impl Pass<'_> {
     fn abort(
         &mut self,
         list: &mut PkRunList,
+        sender: Sender,
         run_id: &[u8],
-        time_proof: &[u8],
+        abort: &RunAbort,
+        before: &Before<'_>,
     ) -> Result<(), Refusal> {
         let i = list.position(run_id)?;
-        crate::run::check_time_proof(time_proof)?;
+        crate::run::check_time_proof(&abort.time_proof)?;
+        crate::run::check_sender(sender, abort.sender)?;
         if let Some(f) = self.full {
+            let content = abort_content(f.group_id, run_id, before.context.epoch, abort)
+                .map_err(|_| "an abort too long to sign")?;
+            crate::run::verify_sender(f.ops, before, abort.sender, &content, &abort.signature)?;
             f.check_deadline(list.runs[i].deadline)?;
         }
         let kind = kind(self.profiles.get(list.runs[i].profile)?, &list.runs[i])?;
@@ -1037,23 +1267,28 @@ impl Full<'_> {
 /// before it closed into.
 fn kind(profile: &dyn Profile, run: &PkRunState) -> Result<RoundKind, Refusal> {
     if run.rounds.len() == 1 {
-        return profile.open(&run.parameters, run.participants.len());
+        return Ok(profile.open(&run.parameters, run.participants.len())?.kind);
     }
     let mut earlier = run.clone();
     earlier.rounds.pop();
     match profile.close(&earlier)? {
-        Next::Round(kind) => Ok(kind),
+        Next::Round(round) => Ok(round.kind),
         Next::Done | Next::Failed => Err("a round after the run ended".into()),
     }
 }
 
 /// Runs the profile's step for the round of run `i` that just closed:
 /// appends the next round, or removes the run, and returns the outcome.
-fn close(profile: &dyn Profile, list: &mut PkRunList, i: usize) -> Result<Outcome, Refusal> {
+fn close(
+    profile: &dyn Profile,
+    list: &mut PkRunList,
+    i: usize,
+    epoch: u64,
+) -> Result<Outcome, Refusal> {
     Ok(match profile.close(&list.runs[i])? {
-        Next::Round(_) => {
+        Next::Round(round) => {
             let snapshot = list.runs[i].clone();
-            list.runs[i].push_round();
+            list.runs[i].push_round(round, epoch)?;
             Outcome::RoundClosed(snapshot)
         }
         Next::Done => Outcome::Completed(list.runs.remove(i)),

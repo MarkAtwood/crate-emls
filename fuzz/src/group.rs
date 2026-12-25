@@ -1839,6 +1839,7 @@ impl World {
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         };
         let Ok(step) = Group::join_external(&env, &mut self.rng, &group_info, None, params, psks())
         else {

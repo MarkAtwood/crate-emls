@@ -54,8 +54,9 @@ pub use external::{
 
 use emls_crypto::{Secret, SuiteOps};
 pub use send::{
-    CommitOptions, CommitOutput, CreateParams, Created, JoinerWelcome, LeafChange, Outgoing,
-    PendingCommit, PendingCreate, PendingUpdateProposal, Sent, StagedCommit, Unsigned,
+    CachedProposalMode, CommitOptions, CommitOutput, CreateParams, Created, JoinerWelcome,
+    LeafChange, Outgoing, PendingCommit, PendingCreate, PendingUpdateProposal, Sent, StagedCommit,
+    Unsigned,
 };
 
 /// Looks up pre-shared keys the caller holds (§8.4).

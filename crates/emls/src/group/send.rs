@@ -196,6 +196,24 @@ pub struct Sent {
     pub generation: Option<u32>,
 }
 
+/// How a commit selects cached proposals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CachedProposalMode {
+    /// Includes cached proposals in reference order, omits the ones the
+    /// committer must not or cannot commit, and, if the list is invalid,
+    /// falls back to the largest valid subset, reported in
+    /// [`CommitOutput::skipped`] (RFC 9420 §12.4). This is the default.
+    #[default]
+    BestEffort,
+    /// Includes every cached proposal, in arrival order, and validates
+    /// the whole list: any invalid proposal fails the commit, with
+    /// nothing left out. This matches MIMID's contract (decision
+    /// mimid-1wgh.4.65), at the cost that one bad or conflicting cached
+    /// proposal stops every commit in the epoch. The caller's own
+    /// proposals still follow the cached ones.
+    AllOrError,
+}
+
 /// How to commit.
 ///
 /// Not `Clone`: it may carry key material for one commit only
@@ -204,9 +222,11 @@ pub struct Sent {
 pub struct CommitOptions {
     /// Proposals to include by value.
     pub proposals: Vec<Proposal>,
-    /// Whether to include every cached proposal by reference (except the
-    /// committer's own Updates, which its path supersedes).
+    /// Whether to include cached proposals by reference.
     pub include_cached: bool,
+    /// How to select cached proposals when [`Self::include_cached`] is
+    /// set.
+    pub cached_proposal_mode: CachedProposalMode,
     /// Whether to include a path even when no proposal requires one. A
     /// path gives post-compromise security for the committer.
     pub force_path: bool,
@@ -345,6 +365,7 @@ impl Default for CommitOptions {
         Self {
             proposals: Vec::new(),
             include_cached: true,
+            cached_proposal_mode: CachedProposalMode::BestEffort,
             force_path: true,
             wire_format: WireFormat::PUBLIC_MESSAGE,
             ratchet_tree_in_welcome: true,
@@ -447,7 +468,8 @@ pub struct CommitOutput {
     /// Update of one leaf, two Removes of one leaf, an Add of a member, an
     /// expired or unsupported KeyPackage; and PreSharedKey proposals
     /// naming a PSK the committer does not hold. Their senders may send
-    /// them again in the next epoch (§12.4).
+    /// them again in the next epoch (§12.4). Empty in
+    /// [`CachedProposalMode::AllOrError`], which fails instead.
     pub skipped: Vec<ProposalRef>,
     /// Whether any member but the committer will process the commit:
     /// `false` when the committer was the group's only member, as in a
@@ -1288,6 +1310,12 @@ impl Group {
     /// `psks` now. The group is unchanged (§14); pass the result's
     /// [`StagedCommit`] to [`Group::stage`] before sending the commit.
     ///
+    /// Cached proposals are selected by
+    /// [`CommitOptions::cached_proposal_mode`]. The default,
+    /// [`CachedProposalMode::BestEffort`], may leave invalid ones out and
+    /// report them in [`CommitOutput::skipped`];
+    /// [`CachedProposalMode::AllOrError`] fails the commit instead.
+    ///
     /// # Errors
     ///
     /// Returns the engine's error for an invalid proposal list,
@@ -1295,8 +1323,9 @@ impl Group {
     /// [`CommitPolicy`](crate::registry::CommitPolicy) refuses the commit,
     /// the errors of [`Self::frame_proposal`]'s checks of what a proposal may
     /// carry for one given by value, [`Check::PskUnknown`] for an unknown
-    /// PSK in a proposal given by value (a cached one is left out and
-    /// reported in [`CommitOutput::skipped`]), [`Check::ExtensionNotSupported`] if the committer's new leaf
+    /// PSK in a proposal given by value or, in all-or-error mode, in a
+    /// cached one (a cached one is otherwise left out and reported in
+    /// [`CommitOutput::skipped`]), [`Check::ExtensionNotSupported`] if the committer's new leaf
     /// would not list a group context extension of the new epoch,
     /// [`Check::DefaultCapability`] or [`Check::GreaseValue`] if it would
     /// list a default type or carry a GREASE credential type,
@@ -1428,9 +1457,32 @@ impl Group {
         )
     }
 
+    /// Starts a commit with [`CachedProposalMode::AllOrError`], including
+    /// every cached proposal in arrival order even if `options`
+    /// [`include_cached`](CommitOptions::include_cached) is false.
+    ///
+    /// This is the all-or-fail counterpart of [`Self::commit`], for
+    /// callers such as MIMID that must not silently drop a proposal.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::commit`], including the first error
+    /// of any cached proposal.
+    pub fn commit_all_cached(
+        &self,
+        env: &Env<'_>,
+        rng: &mut dyn RandomSource,
+        mut options: CommitOptions,
+        psks: &dyn PskStore,
+    ) -> Result<Step<PendingCommit, CommitOutput>> {
+        options.include_cached = true;
+        options.cached_proposal_mode = CachedProposalMode::AllOrError;
+        self.commit(env, rng, options, psks)
+    }
+
     /// Returns the proposals a commit starts from: with `include_cached`
-    /// the cached ones (by reference) the committer may commit and holds
-    /// the PSKs of, then `by_value`, checked as sent proposals; with how
+    /// the cached ones (by reference), in `mode`'s order and with its
+    /// omissions, then `by_value`, checked as sent proposals; with how
     /// many are cached and the references of those left out for a PSK.
     ///
     /// # Errors
@@ -1442,6 +1494,7 @@ impl Group {
         psks: &dyn PskStore,
         by_value: &[Proposal],
         include_cached: bool,
+        mode: CachedProposalMode,
     ) -> Result<(Vec<CommittedProposal>, usize, Vec<ProposalRef>)> {
         let state = &self.state;
         let own = self.own_leaf();
@@ -1451,31 +1504,45 @@ impl Group {
         let mut list = Vec::new();
         let mut skipped = Vec::new();
         if include_cached {
-            for (r, c) in &state.proposals {
-                // The committer's own Updates and self-removals cannot be
-                // committed by it (§12.2); they lapse with the epoch.
-                if c.sender == Sender::Member(own)
-                    && (matches!(c.proposal, Proposal::Update(_))
-                        || engine::removes_sender(env.registry, &c.proposal))
-                {
-                    continue;
-                }
-                // A PSK the committer does not hold cannot go into its key
-                // schedule, and every receiver refuses a commit whose PSKs
-                // it lacks (§12.4.2), so the proposal is left out; any
-                // member, or an external sender, could otherwise block
-                // every commit in the epoch with one.
-                if let Proposal::Psk(id) = &c.proposal
-                    && super::psk_value(id, psks, Some(state)).is_none()
-                {
-                    skipped.push(r.clone());
-                    continue;
-                }
+            let mut add = |r: &ProposalRef, c: &CachedProposal| {
                 list.push(CommittedProposal {
                     sender: c.sender,
                     proposal: c.proposal.clone(),
                     reference: Some(r.clone()),
                 });
+            };
+            match mode {
+                CachedProposalMode::BestEffort => {
+                    for (r, c) in state.proposals.iter() {
+                        // The committer's own Updates and self-removals
+                        // cannot be committed by it (§12.2); they lapse
+                        // with the epoch.
+                        if c.sender == Sender::Member(own)
+                            && (matches!(c.proposal, Proposal::Update(_))
+                                || engine::removes_sender(env.registry, &c.proposal))
+                        {
+                            continue;
+                        }
+                        // A PSK the committer does not hold cannot go
+                        // into its key schedule, and every receiver
+                        // refuses a commit whose PSKs it lacks (§12.4.2),
+                        // so the proposal is left out; any member, or an
+                        // external sender, could otherwise block every
+                        // commit in the epoch with one.
+                        if let Proposal::Psk(id) = &c.proposal
+                            && super::psk_value(id, psks, Some(state)).is_none()
+                        {
+                            skipped.push(r.clone());
+                            continue;
+                        }
+                        add(r, c);
+                    }
+                }
+                CachedProposalMode::AllOrError => {
+                    for (r, c) in state.proposals_in_arrival_order() {
+                        add(r, c);
+                    }
+                }
             }
         }
         let cached_len = list.len();
@@ -1492,15 +1559,19 @@ impl Group {
     }
 
     /// Returns the proposals to commit, the references of the cached ones
-    /// left out, and what the proposals apply to: those
-    /// [`gather_proposals`](Self::gather_proposals) finds, if they are
-    /// valid together, and otherwise the caller's with the largest valid
-    /// list of the cached ones before them.
+    /// left out, and what the proposals apply to. In
+    /// [`CachedProposalMode::BestEffort`] this is the list
+    /// [`gather_proposals`](Self::gather_proposals) finds, if valid
+    /// together, and otherwise the caller's with the largest valid list
+    /// of the cached ones before them. In
+    /// [`CachedProposalMode::AllOrError`] it is the whole gathered list,
+    /// or the commit fails.
     ///
     /// # Errors
     ///
     /// Returns the error of the caller's proposals when they are invalid
-    /// alone or with the kept cached ones.
+    /// alone or with the kept cached ones, and in all-or-error mode the
+    /// first error of any cached proposal.
     fn select_proposals(
         &self,
         env: &Env<'_>,
@@ -1510,8 +1581,9 @@ impl Group {
     ) -> Result<(Vec<CommittedProposal>, Vec<ProposalRef>, AppliedProposals)> {
         let state = &self.state;
         let committer = Committer::Member(self.own_leaf());
+        let mode = options.cached_proposal_mode;
         let (mut list, cached_len, mut skipped) =
-            self.gather_proposals(env, psks, &options.proposals, options.include_cached)?;
+            self.gather_proposals(env, psks, &options.proposals, options.include_cached, mode)?;
         let epoch_check = |list: &[CommittedProposal], applied: &AppliedProposals| {
             epoch_check(
                 env,
@@ -1523,6 +1595,15 @@ impl Group {
                 applied,
             )
         };
+        if mode == CachedProposalMode::AllOrError {
+            // No largest-valid-subset fallback: one invalid cached
+            // proposal fails the whole Commit (MIMID's contract).
+            let applied = engine::apply_proposals(env, state, &list, committer)?;
+            if cached_len > 0 {
+                epoch_check(&list, &applied)?;
+            }
+            return Ok((list, skipped, applied));
+        }
         match engine::apply_proposals(env, state, &list, committer) {
             Ok(applied) if cached_len == 0 || epoch_check(&list, &applied).is_ok() => {
                 return Ok((list, skipped, applied));

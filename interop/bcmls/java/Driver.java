@@ -333,6 +333,15 @@ public final class Driver
         }
         case "group-info":
             return " " + hex(MLSOutputStream.encode(client(w[1]).group.getGroupInfo(true)));
+        case "verify-label":
+        {
+            // VerifyWithLabel (RFC 9420 section 5.1.2) with no client and no
+            // group, so that a signature emls and bcmls may judge differently
+            // can be put to each in isolation. bcmls prepends "MLS 1.0 ".
+            MlsCipherSuite suite = MlsCipherSuite.getSuite(Short.parseShort(w[1]));
+            boolean ok = suite.verifyWithLabel(hex(w[2]), w[3], hex(w[4]), hex(w[5]));
+            return " " + (ok ? "true" : "false");
+        }
         case "external-join":
         {
             Client c = client(w[1]);

@@ -2,6 +2,25 @@
 
 use crate::{DecodeError, DecodeErrorKind, varint::MAX_VARINT};
 use core::any::Any;
+use core::cell::Cell;
+
+/// What a streaming decoder learns from a pass over the input it has so far.
+///
+/// A Read-based decoder runs the ordinary slice decoder over a prefix,
+/// then uses this to read exactly the bytes the decoder asked for. Only the
+/// outermost reader records: a vector body is already complete in the
+/// prefix by the time its sub-reader exists, so a failure inside one is a
+/// malformed value, not a request for more input.
+#[derive(Debug, Default)]
+pub(crate) struct Probe {
+    /// How many more bytes the outermost decoder needs, if it stopped at
+    /// the end of the prefix.
+    pub(crate) shortfall: Cell<usize>,
+    /// Set when the outermost decoder asked where the input ends. The
+    /// value then extends to the end of the stream, so the caller must
+    /// read to EOF before decoding it.
+    pub(crate) needs_eof: Cell<bool>,
+}
 
 /// A cursor over a byte slice being decoded.
 ///
@@ -22,6 +41,13 @@ pub struct Reader<'a> {
     offset: usize,
     /// The decode context, if any.
     context: Option<&'a dyn Any>,
+    /// The whole input of the current enclosing vector, or of the
+    /// outermost input at the top level.
+    base: &'a [u8],
+    /// The offset of `base[0]` in the outermost input.
+    base_offset: usize,
+    /// The streaming probe, at the outermost level only.
+    probe: Option<&'a Probe>,
 }
 
 impl core::fmt::Debug for Reader<'_> {
@@ -42,6 +68,9 @@ impl<'a> Reader<'a> {
             rest: bytes,
             offset: 0,
             context: None,
+            base: bytes,
+            base_offset: 0,
+            probe: None,
         }
     }
 
@@ -52,7 +81,62 @@ impl<'a> Reader<'a> {
             rest: bytes,
             offset: 0,
             context: Some(context),
+            base: bytes,
+            base_offset: 0,
+            probe: None,
         }
+    }
+
+    /// Returns a reader over `bytes` that records what a streaming decoder
+    /// needs through `probe`.
+    #[must_use]
+    #[cfg_attr(not(feature = "std"), allow(dead_code))]
+    pub(crate) const fn with_probe(
+        bytes: &'a [u8],
+        context: Option<&'a dyn Any>,
+        probe: &'a Probe,
+    ) -> Self {
+        Self {
+            rest: bytes,
+            offset: 0,
+            context,
+            base: bytes,
+            base_offset: 0,
+            probe: Some(probe),
+        }
+    }
+
+    /// Records that the decoder asked where the enclosing input ends.
+    fn note_end(&self) {
+        if let Some(probe) = self.probe {
+            probe.needs_eof.set(true);
+        }
+    }
+
+    /// Returns the bytes consumed since the absolute offset `start`.
+    ///
+    /// The bytes come from the enclosing vector's body, so this works in a
+    /// sub-reader too. It is the allocation-free way to retain exactly the
+    /// bytes a value was decoded from.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeErrorKind::UnexpectedEnd`] if `start` is after the
+    /// current offset or outside the enclosing input.
+    pub fn consumed_since(&self, start: usize) -> Result<&'a [u8], DecodeError> {
+        let len = self
+            .offset
+            .checked_sub(start)
+            .ok_or_else(|| self.error(DecodeErrorKind::UnexpectedEnd))?;
+        let relative = start
+            .checked_sub(self.base_offset)
+            .ok_or_else(|| self.error(DecodeErrorKind::UnexpectedEnd))?;
+        let end = relative
+            .checked_add(len)
+            .ok_or_else(|| self.error(DecodeErrorKind::UnexpectedEnd))?;
+        self.base
+            .get(relative..end)
+            .ok_or_else(|| self.error(DecodeErrorKind::UnexpectedEnd))
     }
 
     /// Returns the decode context if it is a `T`.
@@ -63,19 +147,22 @@ impl<'a> Reader<'a> {
 
     /// Returns the bytes not yet consumed.
     #[must_use]
-    pub const fn rest(&self) -> &'a [u8] {
+    pub fn rest(&self) -> &'a [u8] {
+        self.note_end();
         self.rest
     }
 
     /// Returns the number of bytes not yet consumed.
     #[must_use]
-    pub const fn remaining(&self) -> usize {
+    pub fn remaining(&self) -> usize {
+        self.note_end();
         self.rest.len()
     }
 
     /// Returns `true` if every byte has been consumed.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
+        self.note_end();
         self.rest.is_empty()
     }
 
@@ -105,7 +192,8 @@ impl<'a> Reader<'a> {
     /// # Errors
     ///
     /// Returns [`DecodeErrorKind::TrailingBytes`] if any input is left.
-    pub const fn finish(&self) -> Result<(), DecodeError> {
+    pub fn finish(&self) -> Result<(), DecodeError> {
+        self.note_end();
         if self.rest.is_empty() {
             Ok(())
         } else {
@@ -121,6 +209,12 @@ impl<'a> Reader<'a> {
     /// remain.
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
         if n > self.rest.len() {
+            if let Some(probe) = self.probe {
+                let missing = n - self.rest.len();
+                if probe.shortfall.get() < missing {
+                    probe.shortfall.set(missing);
+                }
+            }
             return Err(self.error(DecodeErrorKind::UnexpectedEnd));
         }
         let (head, tail) = self.rest.split_at(n);
@@ -226,6 +320,11 @@ impl<'a> Reader<'a> {
             rest: body,
             offset,
             context: self.context,
+            base: body,
+            base_offset: offset,
+            // A sub-reader's input is already complete, so a short read
+            // here is malformed data rather than a request for more.
+            probe: None,
         })
     }
 

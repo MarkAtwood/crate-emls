@@ -1184,6 +1184,7 @@ fn an_external_commit_may_not_carry_a_linking_psk() {
                 encryption_key_seed: None,
                 first_path_secret: None,
                 external_init: None,
+                proposals: Vec::new(),
             },
             &bob.group,
         )

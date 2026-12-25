@@ -6,6 +6,91 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `GroupState::proposals_in_arrival_order` (also
+  `proposals_by_arrival`): the cached proposals in arrival order, ties
+  broken by reference, so a backend can commit them in the order they
+  arrived rather than in ProposalRef order.
+- `CommitOptions::cached_proposal_mode` with
+  `CachedProposalMode::AllOrError`, and the `Group::commit_all_cached`
+  convenience: every cached proposal is committed by reference in
+  arrival order and the whole list is validated, so one invalid,
+  conflicting or malformed cached proposal fails the Commit instead of
+  being silently left out. This matches MIMID's all-or-fail contract
+  (decision mimid-1wgh.4.65). The default,
+  `CachedProposalMode::BestEffort`, keeps the existing reference-order,
+  largest-valid-subset behaviour and its `CommitOutput::skipped` report.
+- `ExternalJoinParams::proposals`: proposals an external joiner includes
+  by value, in the order given, after the ExternalInit, resynchronizing
+  Remove and PSKs and before the proposals it names by reference. Each is
+  checked as one this client sends and the whole list as a receiving
+  member checks an external commit, so an add-on type such as
+  AppDataUpdate (draft-ietf-mls-extensions §4.7) can be carried by an
+  open join, while a by-reference-only type such as SelfRemove is
+  refused.
+- `emls-codec`'s optional `tls-codec` feature: a strict, bounded
+  `std::io::Read` boundary for MIMI-style tls_codec 0.5 structures that
+  embed an MLS value with fields following it. `read::decode_from_read`
+  decodes one value and leaves the rest of the stream; `tls_codec::TlsValue`
+  is a `tls_codec::Deserialize` field that does the same with a
+  compile-time byte bound. Both re-encode and reject a value whose
+  encoding differs, and neither uses `DeserializeBytes`, which tls_codec
+  0.5.0 can panic on in debug builds (mimid bug mimid-1wgh.33).
+- `pk_run::Quorum` and `pk_run::Round` in `emls-zero-trust`: a profile
+  now says how many of a round's participants close it, not just what
+  kind of round it is. `Round::all(kind)` keeps the old behaviour, every
+  participant; `Round::of(kind, k)` closes the round on k bodies, which
+  is what a threshold construction needs to survive a participant that
+  stops. The component rejects a quorum of zero, or one above the
+  participant count, when the commit would open the round.
+- `run::RunExtension`, carried by `RunState` and `PkRunState`: values a
+  later document may define without a new component ID. A member refuses
+  an open that carries an extension type it does not support, rather than
+  ignoring it, so that members never apply different rules to one run.
+  No extension type is defined, so every extension is refused today.
+- `PkRound::opened`, the epoch the round was appended in, so that a later
+  version can state a deadline per round rather than one for a whole run.
+
+### Changed
+
+- `emls-crypto-rustcrypto` normalizes every ECDSA signature it makes to
+  the lower of the two `s` values that satisfy the verification
+  equation, so one signature has one encoding. RustCrypto leaves `s` as
+  RFC 6979 produced it for the NIST curves, so about half of the
+  backend's P-256, P-384 and P-521 signatures previously carried the
+  high one. The signatures a verifier accepts are unchanged, and the new
+  ones verify everywhere the old ones did. This does not stop a relay
+  from replacing `s` with `n - s` in a signature it carries, which
+  still verifies; since RFC 9420 §8.2 covers the signature in
+  `ConfirmedTranscriptHashInput`, two members given different encodings
+  of one commit confirm different transcripts. Closing that needs a rule
+  on the verifying side, which RFC 9420 does not state and the MLS
+  working group has not agreed. See `interop/README.md`.
+- **Breaking:** `CommitOptions` gains the `cached_proposal_mode` field;
+  existing struct literals add
+  `cached_proposal_mode: CachedProposalMode::BestEffort`. The default
+  behaviour is unchanged.
+- **Breaking:** `ExternalJoinParams` gains the `proposals` field; existing
+  struct literals add `proposals: Vec::new()`.
+- **Breaking:** `Reader::rest`, `Reader::remaining`, `Reader::is_empty`
+  and `Reader::finish` are no longer `const fn`. They now record whether a
+  Read-boundary decode depends on the end of its input, so that the
+  boundary does not mistake the end of the bytes read so far for the end
+  of a value. Slice decoding is unchanged.
+- **Breaking:** `pk_run::Profile::open` returns `Round` instead of
+  `RoundKind`, and `pk_run::Next::Round` carries a `Round`. A profile
+  that kept its rounds unanimous wraps its kind in `Round::all`.
+- **Breaking:** `RunState`, `PkRunState`, `RunOpen` and `PkOpen` gain an
+  `extensions` field, and `PkRound` gains `opened` and `quorum`. This
+  changes the components' wire format in the group context; the two
+  components are at private-use code points, and the draft they
+  implement is at -00.
+- `PkRound::is_closed` is now the round's quorum of bodies rather than
+  every slot, and a sealed round seals at its quorum of commitments. A
+  commitment made once a round is sealed is refused, which with
+  unanimity could not arise.
+
 ## [0.2.0] - 2026-12-13
 
 Every crate moves to 0.2.0 together: the release breaks `EpochCheck`.

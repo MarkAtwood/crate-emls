@@ -6,6 +6,7 @@ use emls::messages::{
     PreSharedKeyId, RatchetTree, ReInit, WireFormat,
 };
 use emls::tree::LeafIndex;
+use emls_codec::read::decode_from_read;
 use emls_codec::{Decode, DecodeErrorKind, Encode, decode_exact};
 use emls_test_vectors::{Messages, load};
 
@@ -76,6 +77,34 @@ fn messages_json() {
             &c.group_context_extensions_proposal,
         );
         round_trip::<Commit>("commit", i, &c.commit);
+    }
+}
+
+/// The Read boundary decodes an MLSMessage from a stream and leaves the
+/// fields that follow it, re-encoding to exactly its input.
+#[test]
+fn read_boundary_stops_at_the_message() {
+    let cases: Vec<Messages> = load("messages.json");
+    let tail = [0xde, 0xad, 0xbe, 0xef];
+    for c in &cases {
+        for bytes in [
+            &c.mls_welcome,
+            &c.mls_group_info,
+            &c.mls_key_package,
+            &c.public_message_application,
+            &c.public_message_proposal,
+            &c.public_message_commit,
+            &c.private_message,
+        ] {
+            let bytes: &[u8] = bytes;
+            let mut stream = bytes.to_vec();
+            stream.extend_from_slice(&tail);
+            let mut reader = &stream[..];
+            let decoded = decode_from_read::<MlsMessage, _>(&mut reader, bytes.len()).unwrap();
+            assert_eq!(decoded.bytes(), bytes);
+            assert_eq!(reader, tail);
+            assert_eq!(decoded.into_value().to_bytes().unwrap(), bytes);
+        }
     }
 }
 

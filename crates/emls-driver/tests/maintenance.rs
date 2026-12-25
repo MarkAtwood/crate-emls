@@ -487,6 +487,7 @@ fn the_driver_adopts_a_rejoined_members_past_epochs() {
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )

@@ -14,6 +14,12 @@
 //!   caller bounds the size of the input.
 #![no_std]
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+// The module below is also named `tls_codec`; keep an unambiguous name for
+// the external crate in its implementation.
+#[cfg(feature = "tls-codec")]
+extern crate tls_codec as tls_codec_crate;
 
 mod error;
 mod macros;
@@ -22,6 +28,16 @@ mod reader;
 mod retained;
 mod varint;
 mod writer;
+
+#[cfg(feature = "std")]
+pub mod read;
+#[cfg(feature = "tls-codec")]
+pub mod tls_codec;
+
+#[cfg(feature = "std")]
+pub use read::{Decoded, ReadDecodeError, decode_from_read, decode_from_read_with};
+#[cfg(feature = "tls-codec")]
+pub use tls_codec::TlsValue;
 
 /// Derives [`Encode`] and [`Decode`] for a struct whose encoding is its
 /// fields in declaration order, as in the TLS presentation language.

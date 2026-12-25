@@ -61,6 +61,21 @@ Decoding is `Decode::decode(&mut Reader) -> Result<T, DecodeError>`,
 encoding is `Encode::encode(&self, &mut Writer)`, and a top-level
 `decode_exact` rejects trailing bytes.
 
+The optional `tls-codec` feature of `emls-codec` is a boundary for the
+one caller shape this API does not otherwise serve: a tls_codec 0.5
+`Read` structure that embeds an MLS value with fields after it. It does
+not make the core codec depend on tls_codec, and it never uses
+`DeserializeBytes`, whose tls_codec 0.5.0 implementation trips a
+`debug_assert!` on truncated input. `read::decode_from_read` runs the
+ordinary strict slice decoder over an exact prefix of the stream, reading
+only the bytes the decoder asks for; `tls_codec::TlsValue<T, N>` exposes
+the same boundary as a `tls_codec::Deserialize` field, bounded to `N`
+bytes at compile time, and re-encodes to the exact bytes received. Both
+check the re-encoding, so a decoder that would normalise a value fails
+instead. The `std` feature exposes the Read side without tls_codec; the
+`tls-codec` feature adds the Write traits. See
+`crates/emls-codec/src/read.rs` for the boundary's limits.
+
 The derive lives in its own proc-macro crate, `emls-codec-derive`,
 re-exported by `emls-codec`. It replaced a `macro_rules!` helper that
 took only named structs with their fields listed again by hand, so

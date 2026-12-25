@@ -14,8 +14,11 @@ use emls_zero_trust::commit_reveal::{
 };
 use emls_zero_trust::deal::{self, DealParameters, DealTarget, SHUFFLE_AND_DEAL};
 use emls_zero_trust::pk_run::{
-    PkOperation, PkParticipant, PkRound, PkRunState, PkSlot, complaint_data, seal, signed_content,
+    PkOpen, PkOperation, PkParticipant, PkRound, PkRunState, PkSlot, abort_content, complaint_data,
+    open_content, seal, signed_content,
 };
+use emls_zero_trust::run::RunAbort;
+use emls_zero_trust::standing;
 use emls_zero_trust::sum::{self, SECURE_SUM, SumParameters};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -78,6 +81,7 @@ fn commit_reveal() {
                 context: context.clone(),
                 max_value_length: 8,
                 deadline: 0,
+                extensions: Vec::new(),
                 participants: Vec::new(),
             };
             let mut shown = Vec::new();
@@ -155,6 +159,7 @@ fn pk_state(profile: u16, parameters: Vec<u8>, leaves: &[u32]) -> PkRunState {
         context: b"vector".to_vec(),
         parameters,
         deadline: 0,
+        extensions: vec![],
         participants: leaves
             .iter()
             .map(|&leaf_index| PkParticipant {
@@ -167,8 +172,13 @@ fn pk_state(profile: u16, parameters: Vec<u8>, leaves: &[u32]) -> PkRunState {
 }
 
 /// Appends a round holding `bodies` to `run`.
+///
+/// The vectors cover profiles whose rounds every participant closes, so
+/// the quorum is the participant count.
 fn push(run: &mut PkRunState, bodies: &[Vec<u8>]) {
     run.rounds.push(PkRound {
+        opened: OPENED,
+        quorum: u32::try_from(run.participants.len()).expect("a small participant count"),
         slots: bodies
             .iter()
             .map(|b| PkSlot {
@@ -235,6 +245,24 @@ fn pk_run_signing() {
             let signed = |op, d: &[u8]| {
                 hex::encode(signed_content(GROUP_ID, &run, 5, op, d).expect("encodes"))
             };
+            // An open and an abort are signed by their sender over
+            // RunSenderTBS, not by a participant over PkSignedTBS, so each
+            // takes the epoch the proposal is sent in rather than a round.
+            let open = PkOpen {
+                sender: 5,
+                profile: SECURE_SUM,
+                context: b"a vector run".to_vec(),
+                participants: vec![3, 5],
+                parameters: vec![],
+                deadline: 1000,
+                extensions: vec![],
+                signature: vec![],
+            };
+            let abort = RunAbort {
+                sender: 5,
+                time_proof: vec![],
+                signature: vec![],
+            };
             json!({
                 "cipher_suite": suite,
                 "group_id": hex::encode(GROUP_ID),
@@ -251,6 +279,18 @@ fn pk_run_signing() {
                 "complaint_evidence": hex::encode(b"evidence"),
                 "complaint_data": hex::encode(&data),
                 "complain_signed_content": signed(PkOperation::Complain, &data),
+                "sender": 5,
+                "sent_in": OPENED,
+                "open_profile": open.profile,
+                "open_context": hex::encode(&open.context),
+                "open_participants": [3, 5],
+                "open_deadline": 1000,
+                "open_signed_content": hex::encode(
+                    open_content(GROUP_ID, &run.run_id, OPENED, &open).expect("encodes"),
+                ),
+                "abort_signed_content": hex::encode(
+                    abort_content(GROUP_ID, &run.run_id, OPENED, &abort).expect("encodes"),
+                ),
             })
         })
         .collect();
@@ -431,4 +471,129 @@ fn secure_sum() {
         })
         .collect();
     check("secure-sum.json", &Value::Array(cases));
+}
+
+/// The group every standing value vector belongs to.
+const STANDING_GROUP: &[u8] = b"vector group";
+
+/// What the standing value counts.
+const STANDING_LABEL: &[u8] = b"victory points";
+
+/// The leaf that owns it.
+const STANDING_OWNER: u32 = 5;
+
+/// A value as the component would hold it, for the proofs to run against.
+fn standing_value(commitment: [u8; 32], allowed: Vec<standing::Amount>) -> standing::StandingValue {
+    standing::StandingValue {
+        owner: STANDING_OWNER,
+        label: STANDING_LABEL.to_vec(),
+        owner_credential: emls::messages::Credential::Basic {
+            identity: b"owner".to_vec(),
+        },
+        commitment,
+        public_total: standing::Amount::new(0).expect("representable"),
+        secret_updates: 0,
+        allowed,
+        card_values: Vec::new(),
+        used: Vec::new(),
+        on_departure: standing::OnDeparture::Forfeit,
+        revealed: 0,
+        revealed_value: standing::Amount::new(0).expect("representable"),
+        settled: 0,
+        epoch: OPENED,
+    }
+}
+
+/// An amount, from an integer every vector keeps small.
+fn amount(v: i64) -> standing::Amount {
+    standing::Amount::new(v).expect("representable")
+}
+
+/// The standing value component: the generator a label gives, a
+/// commitment and its public increment, a set-membership proof, the
+/// bound, and the content an update's sender signs.
+///
+/// One case and not one per cipher suite: every derivation here is
+/// ristretto255 and the signed content is an encoding, so none of it
+/// varies with the group's suite. Only the signature over that content
+/// would, and these vectors record the content.
+#[test]
+fn standing_value_vectors() {
+    let rng = &mut TestRng::new(40);
+    let allowed = vec![amount(-1), amount(0), amount(2)];
+    let randomiser = {
+        let mut r = [0u8; 32];
+        r[0] = 9;
+        r
+    };
+    // A commitment to 7, and what a public increment of 4 leaves.
+    let committed = standing::commitment(STANDING_GROUP, STANDING_LABEL, amount(7), &randomiser)
+        .expect("commits");
+    let paid = standing::add_public(&committed, amount(4)).expect("a group element");
+    // A secret increment of allowed[2] from the commitment to 7.
+    let value = standing_value(committed, allowed.clone());
+    let secret_rho = {
+        let mut r = [0u8; 32];
+        r[0] = 11;
+        r
+    };
+    let proof =
+        standing::prove_secret(STANDING_GROUP, &value, 2, &secret_rho, rng).expect("proves");
+    assert_eq!(
+        standing::check_secret(STANDING_GROUP, &value, &proof).expect("verifies"),
+        proof.commitment,
+        "the proof verifies against the value it was made for"
+    );
+    let update = standing::StandingUpdate {
+        sender: STANDING_OWNER,
+        owner: STANDING_OWNER,
+        label: STANDING_LABEL.to_vec(),
+        body: standing::StandingBody::SecretIncrement(proof.clone()),
+        signature: Vec::new(),
+    };
+    let reveal = standing::StandingUpdate {
+        sender: STANDING_OWNER,
+        owner: STANDING_OWNER,
+        label: STANDING_LABEL.to_vec(),
+        body: standing::StandingBody::Reveal(standing::StandingReveal {
+            value: amount(7),
+            randomiser,
+        }),
+        signature: Vec::new(),
+    };
+    let cards = vec![amount(0), amount(1), amount(2)];
+    let (lo, hi) = standing::bound(amount(3), 2, &allowed, 2, &cards);
+    let vectors = json!([{
+        "group_id": hex::encode(STANDING_GROUP),
+        "label": hex::encode(STANDING_LABEL),
+        "owner": STANDING_OWNER,
+        "epoch": OPENED,
+        "start": hex::encode(standing::start()),
+        "value": 7,
+        "randomiser": hex::encode(randomiser),
+        "commitment": hex::encode(committed),
+        "public_delta": 4,
+        "after_public": hex::encode(paid),
+        "allowed": allowed.iter().map(|a| a.get()).collect::<Vec<_>>(),
+        "secret_index": 2,
+        "secret_randomiser": hex::encode(secret_rho),
+        "secret_commitment": hex::encode(proof.commitment),
+        "secret_c": proof.c.iter().map(hex::encode).collect::<Vec<_>>(),
+        "secret_z": proof.z.iter().map(hex::encode).collect::<Vec<_>>(),
+        "secret_signed_content": hex::encode(
+            standing::update_content(STANDING_GROUP, OPENED, &update, &committed, &proof.commitment)
+                .expect("encodes"),
+        ),
+        "reveal_signed_content": hex::encode(
+            standing::update_content(STANDING_GROUP, OPENED, &reveal, &committed, &committed)
+                .expect("encodes"),
+        ),
+        "bound_public_total": 3,
+        "bound_set_updates": 2,
+        "bound_card_updates": 2,
+        "bound_card_values": cards.iter().map(|a| a.get()).collect::<Vec<_>>(),
+        "bound_lo": lo as i64,
+        "bound_hi": hi as i64,
+    }]);
+    check("standing.json", &vectors);
 }

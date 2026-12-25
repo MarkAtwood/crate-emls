@@ -266,6 +266,7 @@ fn each_leaf_check_names_its_origin_and_time() {
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )
@@ -490,6 +491,7 @@ fn each_epoch_check_has_the_callers_time() {
             encryption_key_seed: None,
             first_path_secret: None,
             external_init: None,
+            proposals: Vec::new(),
         },
         &NoPsks,
     )

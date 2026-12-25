@@ -676,7 +676,98 @@ No PQ security claim beyond the draft’s is made.
 | Topic | Effect |
 |---|---|
 | UniFFI bindings | The Kotlin bindings register no credential verifier: `X509` credentials are carried but never chain-verified, and identity checks are left to the app after the fact (`bindings/uniffi/README.md`, Phase 2) |
+| Signature encodings | A signature two members judge differently, or encode differently, partitions the group; see below |
 | External security audit | Not yet done |
+
+RFC 9420 covers a commit's signature in `ConfirmedTranscriptHashInput`
+(§8.2) and hashes a proposal's into its `ProposalRef` (§5.2), so members
+have to agree not only that a signature is valid but on its bytes. Three
+ways they may not, each demonstrated by a test. None of them forks a
+group into two live states: the member that was given the other bytes
+refuses what it is sent and stays where it was. What they cost is
+availability, and they differ in what it takes to recover:
+
+- **ECDSA re-encoding.** `(r, s)` and `(r, n - s)` both satisfy the
+  verification equation, and emls accepts either, as every verifier it
+  interoperates with does. The effect is narrower than it looks, and
+  `emls/tests/signature_reencoding.rs` fixes it: a member handed the
+  re-encoded copy of a commit does not apply it and diverge, it
+  **refuses** the commit. For a member's own PublicMessage the membership
+  tag covers the signature and catches the change first
+  (`Check::MembershipTag`); an external commit has no membership tag, so
+  the signature check passes and the confirmation tag catches it
+  (`Check::ConfirmationTag`), the receiver having derived a different
+  epoch than the committer confirmed. So a relay holding no key material
+  can partition a group — the member it fed the copy is stuck at its old
+  epoch, cannot tell a mangled signature from a bad commit, and needs the
+  bytes that were signed or a resync — but it cannot fork the group into
+  two live states. emls normalizes what it signs to the low `s`, so it
+  does not produce the second encoding itself; that does not stop anyone
+  else. Refusing a high `s` is a verifier rule RFC 9420 does not state,
+  and emls cannot adopt it: the working group's own vectors are not
+  signed with the low `s`. Making the backend's ECDSA verification
+  refuse a high `s` and running the suite fails seven tests, over
+  `crypto-basics`, `message-protection`, `welcome`, `tree-validation`
+  and both `passive-client` files. 567 of the 1203 distinct ECDSA
+  signatures in the vectors carry the high `s`, which
+  [`docs/evidence.md`](evidence.md) counts and says how.
+  `emls-crypto-rustcrypto/tests/ecdsa_low_s.rs` keeps a check that the
+  constraint still binds, so regenerated vectors would be noticed.
+- **Ed25519 verification rules.** RFC 8032 §5.1.7 permits the cofactored
+  equation or the cofactorless one. emls is cofactorless
+  (`verify_strict`); Bouncy Castle is cofactored and accepts signatures
+  emls refuses, which `interop/bcmls` demonstrates. A member can
+  therefore sign one commit that some of a mixed group applies and the
+  rest refuse. Re-delivery cannot fix this one: the signature is the one
+  the signer meant, so the refusing members stay behind until somebody
+  whose signatures they accept commits again.
+
+  The exposure needs a cofactored verifier in the group, and those are
+  rare. The same signature was put to all eight implementations the
+  interop suite drives: OpenMLS 0.9.2 and 0.10, mls-rs, MLSpp, tmc/mls,
+  ts-mls and mls-kmp all refuse it, as emls does, and Bouncy Castle
+  alone accepts it (`interop/README.md` tabulates the survey). So this
+  is one implementation against the field rather than a split field,
+  and emls's rule is the common one, not the strict outlier.
+- **A re-encoded proposal, which neither tag covers.** A proposal from a
+  `new_member_proposal` or `external` sender has no membership tag (its
+  sender is not a member) and no confirmation tag (it is not a commit),
+  so nothing but the signature covers it, and `ProposalRef` is a hash
+  over the signed content (§5.2). Two members given the two encodings
+  cache one proposal under two references, which
+  `emls/tests/signature_reencoding.rs` shows. The member that cached the
+  other encoding cannot resolve the reference a committer names, refuses
+  the commit (`Check::UnknownProposal`, which §12.4.2 requires of it),
+  and is not helped by that commit arriving again: it needs the proposal
+  as the committer saw it. So a relay with no key material can keep a
+  chosen member out of every commit naming a proposal it re-encoded, as
+  often as it likes. This is the stickiest of the three and the only one
+  no tag catches; it still partitions rather than forks, and the member
+  catches up exactly once given the committer's bytes. Both senders are
+  tested. The `new_member_proposal` one needs a group to turn on emls's
+  `new_member_proposals` policy, which is off by default; the `external`
+  one needs no policy at all, only an `external_senders` extension in
+  the group context, which is the ordinary deployment for a delivery
+  service that proposes on an application's behalf (§12.1.8). So the
+  unflagged case is the likelier one.
+
+The ML-DSA suites of `draft-ietf-mls-pq-ciphersuites` have no fourth
+case. The place a signature there could carry a second encoding is its
+hint, and FIPS 204 Algorithm 21 closes it: the cuts must rise, the
+indices within a cut must rise strictly, and the bytes past the last cut
+must be zero. `ml-dsa` 0.1.3 makes all three checks, which
+`emls-crypto-rustcrypto/tests/mldsa_hint_encoding.rs` holds it to by
+re-encoding a real signature's hint without changing the hint it decodes
+to and requiring each form to be refused. The rest of the signature has
+no slack to find: the commitment hash is compared as bytes, and `z`'s
+bit packing is a bijection on its range, 2*gamma1 being exactly 2^18 or
+2^20.
+
+None of the three is a deviation from RFC 9420, which names no rule for
+any of them. They are under discussion on the MLS list as "Signature
+verification can split an MLS group" (Ronald Peters, from 2026-11-24),
+without consensus as of 2026-12-24. What emls should do about them is
+tracked as `emls-ksa4.133`.
 
 ### 6.3 Status
 

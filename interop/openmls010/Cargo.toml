@@ -29,6 +29,10 @@ path = "../openmls/tests/extensions.rs"
 name = "pq"
 path = "../openmls/tests/pq.rs"
 
+[[test]]
+name = "ed25519_cofactor"
+path = "../openmls/tests/ed25519_cofactor.rs"
+
 # Only OpenMLS 0.10 implements draft-ietf-mls-targeted-messages-02.
 [[test]]
 name = "targeted"

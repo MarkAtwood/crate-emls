@@ -47,6 +47,12 @@ import {
   wireformats,
 } from "ts-mls";
 
+// VerifyWithLabel is not re-exported by ts-mls's index, and its
+// package exports map refuses the subpath, so this reaches the module
+// by path. That is pinned to the ts-mls laid out in node_modules; an
+// upgrade that moves the file fails the verify-label test loudly.
+import { verifyWithLabel } from "./node_modules/ts-mls/dist/src/crypto/signature.js";
+
 /** The largest uint64, the end of a lifetime that never expires. */
 const U64_MAX = 2n ** 64n - 1n;
 
@@ -211,6 +217,18 @@ async function processFramed(c, m) {
 /** Runs one request and returns the words of the reply after "ok". */
 async function run(w) {
   switch (w[0]) {
+    case "verify-label": {
+      // VerifyWithLabel (RFC 9420 section 5.1.2) with no client and no
+      // group, so that a signature implementations may judge
+      // differently can be put to each in isolation. ts-mls prepends
+      // "MLS 1.0 " itself, so the label arrives without it.
+      const id = Number(w[1]);
+      const suiteName = Object.keys(ciphersuites).find((k) => ciphersuites[k] === id);
+      if (suiteName === undefined) throw new Error(`unknown cipher suite ${id}`);
+      const suite = await getCiphersuiteImpl(suiteName);
+      const ok = await verifyWithLabel(unhex(w[2]), w[3], unhex(w[4]), unhex(w[5]), suite.signature);
+      return [String(ok)];
+    }
     case "client":
       clients.set(w[1], await newClient(w[1], Number(w[2])));
       return [];

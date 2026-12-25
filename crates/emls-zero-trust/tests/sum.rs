@@ -38,13 +38,19 @@ fn keyed(env: &emls::Env<'_>, rng: &mut TestRng) -> (Vec<Member>, Vec<RunSecret>
     let mut members = group(env, rng, 3, context_extensions(&[]));
     let open = PkUpdate::Open {
         run_id: RUN.to_vec(),
-        open: PkOpen {
-            profile: SECURE_SUM,
-            context: b"average salary".to_vec(),
-            participants: vec![],
-            parameters: SumParameters { length: 2 }.to_bytes().expect("encodes"),
-            deadline: 1000,
-        },
+        open: members[0].pk_open(
+            RUN,
+            PkOpen {
+                sender: 0,
+                profile: SECURE_SUM,
+                context: b"average salary".to_vec(),
+                participants: vec![],
+                parameters: SumParameters { length: 2 }.to_bytes().expect("encodes"),
+                deadline: 1000,
+                extensions: vec![],
+                signature: vec![],
+            },
+        ),
     }
     .proposal()
     .expect("encodes");
@@ -182,13 +188,19 @@ fn each_rounds_bodies_are_checked() {
     let mut members = group(&env, rng, 3, context_extensions(&[]));
     let open = PkUpdate::Open {
         run_id: RUN.to_vec(),
-        open: PkOpen {
-            profile: SECURE_SUM,
-            context: vec![],
-            participants: vec![],
-            parameters: SumParameters { length: 1 }.to_bytes().expect("encodes"),
-            deadline: 1000,
-        },
+        open: members[0].pk_open(
+            RUN,
+            PkOpen {
+                sender: 0,
+                profile: SECURE_SUM,
+                context: vec![],
+                participants: vec![],
+                parameters: SumParameters { length: 1 }.to_bytes().expect("encodes"),
+                deadline: 1000,
+                extensions: vec![],
+                signature: vec![],
+            },
+        ),
     }
     .proposal()
     .expect("encodes");
