@@ -10,7 +10,9 @@ repository.workspace = true
 documentation = "https://docs.rs/emls-didwebvh-verify"
 keywords.workspace = true
 categories.workspace = true
-publish = false
+# As every published crate: the tests, and the DIF fixtures under them,
+# stay in the repository rather than in the package.
+exclude.workspace = true
 
 [dependencies]
 emls-didwebvh = { workspace = true }
