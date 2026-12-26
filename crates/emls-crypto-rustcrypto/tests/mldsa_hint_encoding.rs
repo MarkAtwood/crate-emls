@@ -74,7 +74,7 @@ fn suites() -> [(CipherSuite, Params); 3] {
             },
         ),
         (
-            CipherSuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87,
+            CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_MLDSA87,
             Params {
                 k: 8,
                 omega: 75,

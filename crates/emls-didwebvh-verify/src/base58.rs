@@ -106,11 +106,36 @@ pub(crate) fn is_sha256_multihash(text: &str) -> bool {
 
 /// Returns whether `text` has the form of a multikey (W3C CID §2.2.2):
 /// `z`, then the base58btc encoding of a multicodec header, an unsigned
-/// varint of at most 9 bytes, and at least one byte of key.
+/// varint of at most 9 bytes, and at least one byte of key, whose
+/// multicodec is not `sha2-256` and whose key is the right length if the
+/// multicodec is `ed25519-pub`.
+///
+/// The shape alone does not say a multicodec names a key, and this does
+/// not hold the header to a list of the codecs that do: a key type the
+/// list lacks would be refused, and a log one resolver refuses and
+/// another accepts forks the group that reads it. It refuses only what a
+/// code point it already knows proves is not a key:
+///
+/// - `sha2-256`, the one code point did:webvh puts beside its keys,
+///   whose digest otherwise decodes as a multikey with a one-byte
+///   header.
+/// - `ed25519-pub` with other than 32 bytes, which [`ed25519_multikey`]
+///   would not take.
+///
+/// A wrong length under any other key codec still passes, since this
+/// knows no length for one. Such an entry is inert: it cannot sign, as
+/// signing goes through [`ed25519_multikey`], and `nextKeyHashes`
+/// commits to the text of an update key, not to a key it decodes to.
 pub(crate) fn is_multikey(text: &str) -> bool {
     let Some(bytes) = text.strip_prefix('z').and_then(decode) else {
         return false;
     };
+    if bytes.first() == Some(&SHA256_MULTIHASH[0]) {
+        return false;
+    }
+    if bytes.starts_with(&ED25519_MULTICODEC) && bytes.len() != ED25519_MULTICODEC.len() + 32 {
+        return false;
+    }
     match bytes.iter().take(9).position(|b| b & 0x80 == 0) {
         Some(last) => bytes.len() > last + 1,
         None => false,
@@ -140,6 +165,46 @@ mod tests {
         assert!(decode(&longest).is_some());
         assert_eq!(decode(&format!("{longest}2")), None);
         assert!(!is_multikey(&format!("z{longest}2")));
+    }
+
+    /// A SHA-256 multihash is not a multikey, though its 0x12 header is a
+    /// terminating varint followed by 32 bytes and so has the shape of
+    /// one. did:webvh §Parameters wants public keys in `updateKeys`, and
+    /// `nextKeyHashes` puts exactly this encoding next to them.
+    #[test]
+    fn a_multihash_is_not_a_multikey() {
+        let multihash = sha256_multihash(b"a key, hashed");
+        assert!(is_sha256_multihash(&multihash));
+        assert!(!is_multikey(&format!("z{multihash}")));
+    }
+
+    /// A key whose multicodec is not Ed25519 is still a multikey, at any
+    /// length: the header is not held to a list of the codecs that name
+    /// keys, and no length is known for one it does not parse. P-256 is
+    /// `p256-pub` (0x1200).
+    #[test]
+    fn another_curves_key_is_a_multikey() {
+        for len in [1, 33, 49] {
+            let mut bytes = vec![0x80, 0x24];
+            bytes.extend((0..len).map(|i: u8| i.wrapping_mul(7)));
+            let text = format!("z{}", encode(&bytes));
+            assert!(is_multikey(&text), "{len} bytes");
+            assert_eq!(ed25519_multikey(&text), None);
+        }
+    }
+
+    /// An `ed25519-pub` multikey of other than 32 bytes is not a multikey:
+    /// the code point names a length, and a key that length refutes is no
+    /// more a key than a multihash is.
+    #[test]
+    fn a_truncated_ed25519_key_is_not_a_multikey() {
+        for len in [31, 32, 33] {
+            let mut bytes = ED25519_MULTICODEC.to_vec();
+            bytes.extend((0..len).map(|i: u8| i.wrapping_mul(7)));
+            let text = format!("z{}", encode(&bytes));
+            assert_eq!(is_multikey(&text), len == 32, "{len} bytes");
+            assert_eq!(ed25519_multikey(&text).is_some(), len == 32, "{len} bytes");
+        }
     }
 
     /// An ML-DSA-87-sized multikey, longer than any classical key's, is a

@@ -83,7 +83,7 @@ const PQ_PAIRS: [(CipherSuite, CipherSuite); 11] = [
     ),
     (
         CipherSuite(0xf00b),
-        CipherSuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87,
+        CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_MLDSA87,
     ),
 ];
 

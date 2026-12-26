@@ -242,7 +242,7 @@ const PQ_SUITES: &[Suite] = &[
         sig: SigAlg::MlDsa65,
     },
     Suite {
-        id: CipherSuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87,
+        id: CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_MLDSA87,
         hash: HashAlg::Sha384,
         aead: AeadAlg::Aes256Gcm,
         kem: KemAlg::MlKem1024,

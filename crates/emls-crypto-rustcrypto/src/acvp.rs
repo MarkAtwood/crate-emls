@@ -143,7 +143,7 @@ fn mldsa_suite(parameter_set: &str) -> Option<&'static dyn SuiteOps> {
     let id = match parameter_set {
         "ML-DSA-44" => CipherSuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44,
         "ML-DSA-65" => CipherSuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65,
-        "ML-DSA-87" => CipherSuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87,
+        "ML-DSA-87" => CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_MLDSA87,
         _ => return None,
     };
     RustCryptoProvider.suite(id)

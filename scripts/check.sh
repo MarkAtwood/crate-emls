@@ -146,6 +146,11 @@ if command -v cargo-deny >/dev/null; then
   cargo deny --log-level error check
   cargo deny --manifest-path bindings/uniffi/Cargo.toml --config deny.toml --log-level error check
   cargo deny --manifest-path bindings/webmls/Cargo.toml --config deny.toml --log-level error check
+  # interop/mimid, under its own policy: the harness's graph is mostly
+  # the downstream project's and OpenMLS's, so emls's bans and sources
+  # do not govern it, but its advisories are ours to watch. A vulnerable
+  # crate reached that lock once and only GitHub saw it.
+  cargo deny --manifest-path interop/mimid/Cargo.toml --config interop/mimid/deny.toml --log-level error check
 elif [ "${EMLS_SKIP_DENY:-}" = 1 ]; then
   echo "check.sh: cargo-deny not installed; skipping dependency policy (EMLS_SKIP_DENY=1)" >&2
 else

@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+Every crate moves to 0.3.0 together: the release breaks
+`CommitOptions`, `ExternalJoinParams`, `Reader`'s `const fn`s, the
+`pk_run` round types and the name of cipher suite 0x0022.
+
 ### Added
 
 - `GroupState::proposals_in_arrival_order` (also
@@ -86,10 +92,31 @@ follow [Semantic Versioning](https://semver.org/).
   changes the components' wire format in the group context; the two
   components are at private-use code points, and the draft they
   implement is at -00.
+- **Breaking:** `CipherSuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87`
+  is renamed `CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_MLDSA87`.
+  draft-ietf-mls-pq-ciphersuites-09 §2.11 renamed code point 0x0022 and
+  now gives its security level as 192 bits, answering a ballot comment on
+  -08 that questioned the 256-bit claim for ML-KEM-1024 with ML-DSA-87.
+  The code point, KEM, KDF, AEAD, hash and signature scheme are all
+  unchanged, so no encoding, test vector or interop result moves; all
+  eleven PQ names now match -09 Table 1. RFC 9420's own 0x0007 keeps its
+  name, which -09 §2.5 notes is mislabelled for the same reason but which
+  the RFC fixes.
 - `PkRound::is_closed` is now the round's quorum of bodies rather than
   every slot, and a sealed round seals at its quorum of commitments. A
   commitment made once a round is sealed is refused, which with
   unanimity could not arise.
+- `emls-didwebvh-verify` refuses a did:webvh `updateKeys` element whose
+  multicodec is `sha2-256`, or `ed25519-pub` over other than 32 bytes:
+  a code point it already parses refutes the entry. Both previously
+  passed, the check being one of a multikey's shape alone. A wrong
+  length under another key codec still passes, no length being known
+  for a key the crate does not parse, and no list of key codecs is
+  imposed, since one would refuse a key type it lacks. Such an entry was
+  inert — only `ed25519-pub` can sign, and `nextKeyHashes` commits to an
+  update key's text — so what changes is agreement with other resolvers:
+  the logs now refused are the ones a conforming resolver already
+  refused.
 
 ## [0.2.0] - 2026-12-13
 
@@ -479,6 +506,7 @@ audited. What follows is what it contains.
 - Benchmarks against OpenMLS and mls-rs, in time, CPU instructions,
   memory and storage.
 
-[Unreleased]: https://github.com/MarkAtwood/crate-emls/compare/v0.2.0...main
+[Unreleased]: https://github.com/MarkAtwood/crate-emls/compare/v0.3.0...main
+[0.3.0]: https://github.com/MarkAtwood/crate-emls/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MarkAtwood/crate-emls/compare/2a1307c...v0.2.0
 [0.1.0]: https://github.com/MarkAtwood/crate-emls/commit/2a1307c

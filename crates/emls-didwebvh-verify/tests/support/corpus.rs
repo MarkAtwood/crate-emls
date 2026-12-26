@@ -619,6 +619,19 @@ pub fn corpus() -> Vec<Case> {
             "param-update-key-garbage",
             json!({"updateKeys": ["not a multikey"]}),
         ),
+        // A SHA-256 multihash, the value draft -01's own vector puts in
+        // updateKeys: it decodes, and its 0x12 header has a multikey's
+        // shape, but the codec names a hash.
+        (
+            "param-update-key-multihash",
+            json!({"updateKeys": ["zQmeMeEWHojhqeqmXZsZYv9iTXMGjDmjyeP25gBuwVzwNEi"]}),
+        ),
+        // ed25519-pub (0xed 0x01) over 31 bytes: a code point that names
+        // a length, with a key that length refutes.
+        (
+            "param-update-key-truncated",
+            json!({"updateKeys": ["z2DQUyGhSM97QbmQM2buW84WmU3UoXeBuBMLrnGmrpuAYvm"]}),
+        ),
         (
             "param-update-keys-string",
             json!({"updateKeys": u1.multikey()}),

@@ -40,7 +40,7 @@ const PQ_SUITES: [CipherSuite; 11] = [
     CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_P384,
     CipherSuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44,
     CipherSuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65,
-    CipherSuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87,
+    CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_MLDSA87,
 ];
 
 /// The longest lifetime the default policy admits, from the Unix

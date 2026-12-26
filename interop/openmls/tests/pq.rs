@@ -82,9 +82,13 @@ const PAIRS: &[(Ciphersuite, CipherSuite)] = &[
         Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65,
         CipherSuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65,
     ),
+    // The one pair whose names differ: draft -09 renamed 0x0022 to
+    // MLS_192_..., answering a ballot comment on the 256-bit claim for
+    // ML-KEM-1024 with ML-DSA-87. OpenMLS still carries -08's name. Same
+    // code point, same primitives.
     (
         Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87,
-        CipherSuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87,
+        CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_MLDSA87,
     ),
 ];
 
@@ -271,7 +275,7 @@ static LEGACY: [Legacy; 8] = [
     Legacy(CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_P384),
     Legacy(CipherSuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44),
     Legacy(CipherSuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65),
-    Legacy(CipherSuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87),
+    Legacy(CipherSuite::MLS_192_MLKEM1024_AES256GCM_SHA384_MLDSA87),
 ];
 
 /// Answers to each OpenMLS code point in [`PAIRS`] with the [`Legacy`]

@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "emls"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "emls-codec",
  "emls-crypto",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "emls-codec"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "emls-codec-derive",
  "thiserror",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "emls-codec-derive"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "emls-crypto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "emls-codec",
  "subtle",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "emls-crypto-rustcrypto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "emls-test-vectors"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "emls-crypto",
  "hex",
