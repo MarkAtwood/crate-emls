@@ -65,21 +65,18 @@ fn try_rejoin(
         rng,
         gi,
         None,
-        ExternalJoinParams {
-            credential: credential("carol"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync,
-            authenticated_data: vec![],
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential("carol"), public)
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(resync)
+            .with_authenticated_data(vec![])
+            .with_policy(Policy::default())
+            .with_pending(Vec::new())
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         &NoPsks,
     )
     .expect("the join starts");
@@ -241,11 +238,11 @@ fn adopted_epochs_are_kept_by_age() {
     let (mut carol, _) = rejoin(&env, rng, &gi, &carol_before, Some(LeafIndex(2)));
     let changes = carol
         .group
-        .set_policy(Policy {
-            past_epochs: 5,
-            past_epoch_max_age: Some(10),
-            ..Policy::default()
-        })
+        .set_policy(
+            Policy::default()
+                .with_past_epochs(5)
+                .with_past_epoch_max_age(Some(10)),
+        )
         .expect("encodes");
     carol.persist(&changes, &registry);
 
@@ -310,13 +307,10 @@ fn a_rejoined_member_joins_a_branch_from_an_adopted_epoch() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![
-                    Proposal::Psk(psk),
-                    Proposal::Add(Box::new(carol_kp.key_package.clone())),
-                ],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![
+                Proposal::Psk(psk),
+                Proposal::Add(Box::new(carol_kp.key_package.clone())),
+            ]),
             &alice.group,
         )
         .expect("the branch commit starts");

@@ -166,10 +166,7 @@ fn all_or_error_mode_does_not_skip_an_unknown_psk() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                cached_proposal_mode: CachedProposalMode::AllOrError,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_cached_proposal_mode(CachedProposalMode::AllOrError),
             &NoPsks,
         )
         .map(drop);
@@ -505,10 +502,8 @@ fn cached_conflicts_with_proposals_by_value() {
     deliver(&env, &mut alice, &from_carol);
     deliver(&env, &mut carol, &from_alice);
     let (dave, _) = key_package(&env, rng, "dave");
-    let options = CommitOptions {
-        proposals: vec![Proposal::Add(Box::new(dave.key_package))],
-        ..CommitOptions::default()
-    };
+    let options =
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(dave.key_package))]);
     let step = alice
         .group
         .commit(&env, rng, options, &NoPsks)
@@ -544,10 +539,7 @@ fn a_conflict_with_proposals_by_value_is_refused() {
     let [mut alice, _bob, mut carol] = three(&env, rng);
     let from_carol = propose(&env, rng, &mut carol, Proposal::Remove(LeafIndex(1)));
     deliver(&env, &mut alice, &from_carol);
-    let options = CommitOptions {
-        proposals: vec![Proposal::Remove(LeafIndex(1))],
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(1))]);
     let refused = alice.group.commit(&env, rng, options, &NoPsks).map(drop);
     assert_eq!(
         refused,

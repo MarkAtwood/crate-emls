@@ -29,6 +29,7 @@ pub enum RatchetKind {
 
 /// Limits on out-of-order decryption, chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RatchetConfig {
     /// How many generations below the newest one received keep their keys,
     /// so late messages can still be decrypted. Each kept key is persisted
@@ -39,6 +40,37 @@ pub struct RatchetConfig {
     pub out_of_order_tolerance: u32,
     /// How far ahead of the next expected generation a message may be.
     pub maximum_forward_distance: u32,
+}
+
+impl RatchetConfig {
+    /// The limits, both given. [`Self::default`] is not a `const fn`, so
+    /// this is how a `const` item names a configuration; elsewhere prefer
+    /// [`Self::default`] with the `with_` methods, which keeps working
+    /// when a later version adds a field.
+    #[must_use]
+    pub const fn new(out_of_order_tolerance: u32, maximum_forward_distance: u32) -> Self {
+        Self {
+            out_of_order_tolerance,
+            maximum_forward_distance,
+        }
+    }
+
+    /// Sets [`Self::out_of_order_tolerance`], how many generations below
+    /// the newest one received keep their keys, so late messages can still
+    /// be decrypted.
+    #[must_use]
+    pub const fn with_out_of_order_tolerance(mut self, out_of_order_tolerance: u32) -> Self {
+        self.out_of_order_tolerance = out_of_order_tolerance;
+        self
+    }
+
+    /// Sets [`Self::maximum_forward_distance`], how far ahead of the next
+    /// expected generation a message may be.
+    #[must_use]
+    pub const fn with_maximum_forward_distance(mut self, maximum_forward_distance: u32) -> Self {
+        self.maximum_forward_distance = maximum_forward_distance;
+        self
+    }
 }
 
 impl Default for RatchetConfig {
@@ -59,8 +91,12 @@ pub enum SecretTreeError {
     /// The leaf is outside the tree.
     #[error("leaf {0:?} is outside the tree")]
     LeafOutOfRange(LeafIndex),
-    /// The generation's key was already used: a replay, or the echo of the
-    /// member's own message.
+    /// The generation's key was already used: a replay. A member's own
+    /// message come back to it fails the same lookup, and
+    /// [`Group::process`](crate::group::Group::process) tells the two
+    /// apart by the sender data and reports the own copy as
+    /// [`Received::OwnMessage`](crate::group::Received::OwnMessage)
+    /// instead of this error.
     #[error("generation {0} was already used")]
     GenerationConsumed(u32),
     /// The generation is older than the out-of-order tolerance keeps keys

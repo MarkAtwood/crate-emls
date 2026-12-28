@@ -147,10 +147,7 @@ fn member_transactions_apply_or_leave_the_group_unchanged() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                wire_format: WireFormat::PRIVATE_MESSAGE,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
             &NoPsks,
         )
         .expect("commit starts");
@@ -237,10 +234,7 @@ fn merging_a_staged_commit_keeps_later_handshake_keys() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                wire_format: WireFormat::PRIVATE_MESSAGE,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
             &NoPsks,
         )
         .expect("commit starts");
@@ -343,10 +337,7 @@ fn private_commit(env: &Env<'_>, rng: &mut TestRng, member: &Member) -> emls::gr
         .commit(
             env,
             rng,
-            CommitOptions {
-                wire_format: WireFormat::PRIVATE_MESSAGE,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
             &NoPsks,
         )
         .expect("commit starts");

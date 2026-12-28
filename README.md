@@ -26,8 +26,8 @@ Don't use it to protect real people's messages yet.
 
 ```toml
 [dependencies]
-emls = "0.3"
-emls-crypto-rustcrypto = "0.3" # a crypto backend: every RFC 9420 suite
+emls = "0.4"
+emls-crypto-rustcrypto = "0.4" # a crypto backend: every RFC 9420 suite
 getrandom = { version = "0.4", features = ["sys_rng"] } # or bring your own randomness
 ```
 
@@ -92,8 +92,10 @@ and [`docs/openmls-critique.md`](docs/openmls-critique.md).
 | [`emls-tree-health`](crates/emls-tree-health) | Measures of a ratchet tree's shape: resolution sizes, commit costs, whose update would help most |
 | [`emls-zero-trust`](crates/emls-zero-trust) | Experimental. Serverless zero-trust services: commit-reveal randomness, secure sum, ballots, vetoes, and shuffle and deal |
 
-Two more crates support testing and aren't published: `emls-test-vectors`
-and `emls-didwebvh-verify`. Kotlin bindings, built with UniFFI, are in
+[`emls-didwebvh-verify`](crates/emls-didwebvh-verify) is published too: a
+standalone did:webvh log verifier, used by `emls-didwebvh`'s tests and
+usable on its own. `emls-test-vectors` supports testing and is not
+published. Kotlin bindings, built with UniFFI, are in
 [`bindings/uniffi`](bindings/uniffi).
 
 ## A first look
@@ -110,17 +112,16 @@ Trimmed down, it looks like this:
 
 ```rust
 // Alice creates a group. `drive` answers signature requests with a local key.
-let step = Group::create(&env, rng, CreateParams { /* ID, suite, credential, key, ... */ })?;
+let step = Group::create(&env, rng, CreateParams::new(group_id, suite, credential, key, lifetime))?;
 let created = drive(step, &env, rng, &alice_signer)?;
 let mut alice = created.group;
 persist(&mut alice_store, &created.changes);
 
 // She commits an Add of Bob's KeyPackage: stage it, send it, and merge it
 // once the delivery service accepts it.
-let step = alice.commit(&env, rng, CommitOptions {
-    proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-    ..CommitOptions::default()
-}, &NoPsks)?;
+let step = alice.commit(&env, rng, CommitOptions::default()
+    .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
+    &NoPsks)?;
 let out = drive(step, &env, rng, &alice_signer)?;
 persist(&mut alice_store, &alice.stage(&out.staged)?);
 // ... send out.message; the delivery service accepts it ...
@@ -154,12 +155,12 @@ If you're moving from OpenMLS, read
 | RFC 9420 §17.1, cipher suites | RFC | `emls-crypto-rustcrypto` | All seven, 0x0001 to 0x0007. Suites 0x0004 and 0x0006 use RustCrypto's prerelease X448 and Ed448 crates, pinned, until stable releases ship; they are behind the default `curve448` feature, which keeps those prereleases out of a dependency tree when off |
 | RFC 9420 §5.3, X.509 credentials | RFC | `emls-x509` | |
 | [draft-ietf-mls-extensions](https://datatracker.ietf.org/doc/draft-ietf-mls-extensions/) | -11 | `emls-extensions` | |
-| [draft-ietf-mls-pq-ciphersuites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) | -08 | `emls-crypto-rustcrypto` | ML-KEM, X-Wing, the hybrids, ML-DSA |
+| [draft-ietf-mls-pq-ciphersuites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) | -09 | `emls-crypto-rustcrypto` | ML-KEM, X-Wing, the hybrids, ML-DSA. The code points are settled (IANA OK, 2026-12-23); the key derivation is deferred to draft-ietf-hpke-pq-05, so a PQ group's wire bytes can still change — see [`docs/threat-model.md`](docs/threat-model.md) §5.7 |
 | [draft-ietf-mls-targeted-messages](https://datatracker.ietf.org/doc/draft-ietf-mls-targeted-messages/) | -02 | `emls-targeted` | Also reads -01 |
 | [draft-ietf-mls-ratchet-tree-options](https://datatracker.ietf.org/doc/draft-ietf-mls-ratchet-tree-options/) | -02 | `emls-ratchet-tree-options` | |
 | [draft-mahy-mls-semiprivatemessage](https://datatracker.ietf.org/doc/draft-mahy-mls-semiprivatemessage/) | -08 | `emls-semiprivate` | Where the draft is open, the crate docs say how it was read |
-| [draft-atwood-mls-didwebvh-credential](https://datatracker.ietf.org/doc/draft-atwood-mls-didwebvh-credential/) | -01 | `emls-didwebvh` | |
-| draft-atwood-mls-zero-trust-services, with draft-atwood-mls-zt-randomness, -secure-sum, -ballot and -deal | -00 | `emls-zero-trust` | |
+| [draft-atwood-mls-didwebvh-credential](https://datatracker.ietf.org/doc/draft-atwood-mls-didwebvh-credential/) | -01, not yet posted | `emls-didwebvh` | The datatracker carries -00 (2026-11-15). emls implements -01, which has not been submitted; its source is in [MarkAtwood/mls-didwebvh-credential](https://github.com/MarkAtwood/mls-didwebvh-credential) |
+| draft-atwood-mls-zero-trust-services, with draft-atwood-mls-zt-randomness, -secure-sum, -ballot and -deal | -00, not yet posted | `emls-zero-trust` | Not on the datatracker. The source is in [MarkAtwood/mls-zero-trust-services](https://github.com/MarkAtwood/mls-zero-trust-services) |
 | draft-ietf-mls-virtual-clients | -02 | not yet | Waiting for the draft to settle; notes in [`docs/design/virtual-clients.md`](docs/design/virtual-clients.md) |
 
 The working group's test vectors run as part of `cargo test`.
@@ -232,6 +233,26 @@ a commit's path secrets on several threads, so on a multi-core machine
 their large commits can finish sooner for the same work. emls stays on one thread on purpose, so
 that the same code runs on a microcontroller and inside someone else's
 async runtime.
+
+## Versioning
+
+The crates follow [Semantic Versioning](https://semver.org/) under the
+0.x rule that a breaking change raises the minor version. Every
+published crate moves together: at 0.4.0, `emls`, `emls-crypto` and all
+the rest are 0.4.0, so one version names the whole set.
+`emls-codec-derive` is pinned with `=` to the `emls-codec` that
+re-exports it, because the two share a private interface.
+
+Raising the minimum supported Rust version is a breaking change, so it
+takes a minor bump. A patch release never needs a newer toolchain than
+the minor release it belongs to: if `emls = "0.4"` builds for you
+today, every 0.4.x will. There is no fixed hold period — the MSRV
+moves when emls needs something newer, not on a schedule. It is
+declared as `rust-version` in the workspace manifest, and is 1.95
+today.
+
+Until 1.0 the API will keep changing. [`CHANGELOG.md`](CHANGELOG.md)
+lists each break under the release that made it.
 
 ## Security
 

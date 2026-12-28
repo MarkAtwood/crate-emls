@@ -210,7 +210,7 @@ The state is divided into parts with stable keys:
 
 | Part key | Contents | Changes when |
 |---|---|---|
-| `Core` | GroupContext, own leaf index, policies, interim transcript hash, confirmation tag | each epoch |
+| `Core` | GroupContext, own leaf index, policies, interim transcript hash, confirmation tag, whether the member has forgotten | each epoch |
 | `TreeNode(node)` | one public ratchet-tree node | a commit touches it |
 | `PrivatePath(node)` | private HPKE key for a node on the own direct path | the own path changes |
 | `Epoch(epoch)` | init secret and retained epoch secrets (sender data, membership, exporter, resumption), and a past epoch's context, signature keys and credentials | each epoch; erased when retention ends |
@@ -230,6 +230,13 @@ the group in the same transaction, and `base_version`, the stored
 version the changes were made over, which a store written by more than
 one task checks so that a write from a stale copy is refused. Erases are
 **mandatory** for forward secrecy: the caller must actually delete them.
+`Group::forget_later_epochs` is the one operation whose only purpose is
+erasure of live material: a member whose removal is agreed but not yet
+committed drops the current epoch's init and external secrets and every
+`PrivatePath` and `PendingUpdate` part, keeping what still reads the
+epoch and processes the commit that removes it. The `Core` part records
+it, so the absence of private keys is a forgotten member rather than a
+store that lost them.
 Decrypting one application message changes one `Ratchet` part (plus at
 most the secret-tree nodes on that leaf's path, the first time), not the
 whole secret store (critique §2). A read-only operation returns no

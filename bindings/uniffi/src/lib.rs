@@ -152,15 +152,15 @@ pub fn create_key_package(
     let step = core_create_key_package(
         &env,
         &mut OsRandom,
-        KeyPackageParams {
-            cipher_suite: CipherSuite(params.cipher_suite),
-            credential: params.credential.into_core()?,
-            signature_key: params.signature_key,
-            capabilities: params.capabilities.into(),
-            lifetime: params.lifetime.into(),
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(
+            CipherSuite(params.cipher_suite),
+            params.credential.into_core()?,
+            params.signature_key,
+            params.lifetime.into(),
+        )
+        .with_capabilities(params.capabilities.into())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default()),
     )?;
     let new = drive(step, &env, &*signer)?;
     Ok(NewKeyPackage {
@@ -199,17 +199,17 @@ pub fn create_group(
     let step = CoreGroup::create(
         &env,
         &mut OsRandom,
-        CreateParams {
+        CreateParams::new(
             group_id,
-            cipher_suite: CipherSuite(params.cipher_suite),
-            credential: params.credential.into_core()?,
-            signature_key: params.signature_key,
-            capabilities: params.capabilities.into(),
-            lifetime: params.lifetime.into(),
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: policy.into(),
-        },
+            CipherSuite(params.cipher_suite),
+            params.credential.into_core()?,
+            params.signature_key,
+            params.lifetime.into(),
+        )
+        .with_capabilities(params.capabilities.into())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default())
+        .with_policy(policy.into()),
     )?;
     let created = drive(step, &env, &*signer)?;
     let group_id = created.group.state().context().group_id.clone();
@@ -373,21 +373,11 @@ pub fn join_group_external(
         &mut OsRandom,
         &group_info,
         tree.as_ref(),
-        CoreExternalJoinParams {
-            credential: params.credential.into_core()?,
-            signature_key: params.signature_key,
-            capabilities: params.capabilities.into(),
-            leaf_extensions: Extensions::default(),
-            resync: params.resync_leaf.map(emls::tree::LeafIndex),
-            authenticated_data: params.authenticated_data,
-            policy: params.policy.into(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        CoreExternalJoinParams::new(params.credential.into_core()?, params.signature_key)
+            .with_capabilities(params.capabilities.into())
+            .with_resync(params.resync_leaf.map(emls::tree::LeafIndex))
+            .with_authenticated_data(params.authenticated_data)
+            .with_policy(params.policy.into()),
         &NoPsks,
     )?;
     ExternalJoin::wrap(

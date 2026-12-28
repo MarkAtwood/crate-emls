@@ -87,6 +87,7 @@ fn initial() -> GroupState {
             confirmation_tag: Vec::new(),
             policy: Policy::default(),
             reinit: None,
+            forgotten: false,
         },
         tree,
         private: Some(PrivateTree::new(
@@ -529,22 +530,18 @@ fn a_format_1_staged_commit_is_followed() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"upgrade".to_vec(),
-            cipher_suite: CipherSuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_ED25519,
-            credential: Credential::Basic {
+        CreateParams::new(
+            b"upgrade".to_vec(),
+            CipherSuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_ED25519,
+            Credential::Basic {
                 identity: b"alice".to_vec(),
             },
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: Lifetime {
+            public,
+            Lifetime {
                 not_before: 0,
                 not_after: crate::state::DEFAULT_MAX_LEAF_LIFETIME,
             },
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        ),
     )
     .expect("creation starts");
     let created = drive(step, &env, rng, &signer).expect("creation completes");
@@ -827,6 +824,9 @@ fn an_older_core_reads_with_the_default_lifetime_and_age_bounds() {
     // The policy is followed by the optional ReInit, absent here: one 0.
     let part = store.get_mut(&PartKey::Core).unwrap();
     assert_eq!(part[0], PART_FORMAT);
+    // Format 8 ends with the forgotten flag, false here; no earlier
+    // format carries it.
+    assert_eq!(part.pop(), Some(0));
     let end = part.len() - 1;
     assert_eq!(part[end], 0);
     // Format 5's member cap, absent here: one 0.
@@ -846,6 +846,116 @@ fn an_older_core_reads_with_the_default_lifetime_and_age_bounds() {
     }
 }
 
+/// Forgetting drops exactly the two secrets that reach the next epoch,
+/// the init secret and the external secret an external commit
+/// encapsulates to, along with every private key. The epoch's message
+/// secrets stay, so the member goes on reading and writing the epoch it
+/// is in and can still check a PublicMessage commit's membership tag.
+#[test]
+fn forgetting_drops_the_reaching_secrets_and_keeps_the_message_secrets() {
+    let mut state = initial();
+    let epoch = state.epoch();
+    let before = state.epochs[&epoch].keys.clone();
+    assert!(before.init_secret.is_some());
+    assert!(before.external_secret.is_some());
+    assert!(state.private.is_some());
+
+    let changes = state.forget_later_epochs().expect("forgetting encodes");
+
+    let after = &state.epochs[&epoch].keys;
+    assert!(after.init_secret.is_none());
+    assert!(after.external_secret.is_none());
+    assert_eq!(after.sender_data_secret, before.sender_data_secret);
+    assert_eq!(after.membership_key, before.membership_key);
+    assert_eq!(after.exporter_secret, before.exporter_secret);
+    assert_eq!(after.resumption_psk, before.resumption_psk);
+    assert_eq!(after.epoch_authenticator, before.epoch_authenticator);
+    assert!(state.private.is_none());
+    assert!(state.pending_updates.is_empty());
+    assert!(state.forgotten());
+
+    // The erasures name the member's own leaf key, and the epoch's part
+    // is rewritten rather than left holding the secrets it had.
+    assert!(
+        changes
+            .erase
+            .contains(&PartKey::PrivatePath(LeafIndex(0).node()))
+    );
+    assert!(changes.put.iter().any(|(k, _)| *k == PartKey::Epoch(epoch)));
+
+    // A store that held the full parts and then the erasures rebuilds a
+    // state with no init secret: the written part carries none.
+    let mut store = BTreeMap::new();
+    initial().to_parts().unwrap().apply_to(&mut store);
+    changes.apply_to(&mut store);
+    let rebuilt = rebuild(&store);
+    assert!(rebuilt.epochs[&epoch].keys.init_secret.is_none());
+    assert!(rebuilt.epochs[&epoch].keys.external_secret.is_none());
+    assert_eq!(
+        rebuilt.epochs[&epoch].keys.membership_key,
+        before.membership_key
+    );
+}
+
+/// A `Core` part carries the forgotten flag from part format 8. A
+/// forgotten member reads back forgotten and without private keys,
+/// whose absence would otherwise be a corrupt store. A part stored in
+/// format 7, which ends with the optional ReInit, has no such byte and
+/// reads as a member that has not forgotten, as every member stored
+/// before forgetting existed had not.
+#[test]
+fn the_forgotten_flag_reads_back_and_is_false_in_an_older_core() {
+    let mut state = initial();
+    // The whole state is written below, so the erasures this
+    // returns are not needed on their own.
+    let _ = state.forget_later_epochs().expect("forgetting encodes");
+    let mut store = BTreeMap::new();
+    state.to_parts().unwrap().apply_to(&mut store);
+    assert_eq!(store.get(&PartKey::Core).unwrap().last(), Some(&1));
+    let rebuilt = rebuild(&store);
+    assert!(rebuilt.forgotten());
+    assert!(rebuilt.private.is_none());
+
+    let mut store = BTreeMap::new();
+    initial().to_parts().unwrap().apply_to(&mut store);
+    let part = store.get_mut(&PartKey::Core).unwrap();
+    assert_eq!(part[0], PART_FORMAT);
+    assert_eq!(part.pop(), Some(0));
+    part[0] = 7;
+    let rebuilt = rebuild(&store);
+    assert!(!rebuilt.forgotten());
+    assert!(rebuilt.private.is_some());
+}
+
+/// A store whose `Core` says the member has forgotten but that still
+/// holds a private key is corrupt: forgetting erases every one, so the
+/// two cannot both be true.
+#[test]
+fn private_keys_after_forgetting_are_refused() {
+    let state = initial();
+    let mut store = BTreeMap::new();
+    state.to_parts().unwrap().apply_to(&mut store);
+    let private = PartKey::PrivatePath(LeafIndex(0).node());
+    assert!(store.contains_key(&private));
+
+    let mut forgotten = initial();
+    // The whole state is written below, so the erasures this
+    // returns are not needed on their own.
+    let _ = forgotten.forget_later_epochs().expect("forgetting encodes");
+    let mut with_key = BTreeMap::new();
+    forgotten.to_parts().unwrap().apply_to(&mut with_key);
+    with_key.insert(private.clone(), store.remove(&private).unwrap());
+    let error = GroupState::from_parts(
+        with_key.iter().map(|(k, v)| (k, v.as_slice())),
+        &Registry::new(),
+    )
+    .expect_err("a forgotten member holds no private key");
+    assert!(
+        matches!(error, Error::CorruptState("private keys after forgetting")),
+        "{error:?}"
+    );
+}
+
 /// A `Core` part keeps the policy's member cap in part format 5. One
 /// stored in an earlier format, whose policy ends with the maximum past
 /// epoch age, reads with no cap, as the group had none then.
@@ -860,6 +970,9 @@ fn an_older_core_reads_without_a_member_cap() {
     // The cap comes just before the optional ReInit, absent here: one 0.
     let part = store.get_mut(&PartKey::Core).unwrap();
     assert_eq!(part[0], PART_FORMAT);
+    // Format 8's trailing forgotten flag, false here, which the older
+    // formats this test reads back do not carry.
+    assert_eq!(part.pop(), Some(0));
     let end = part.len() - 1;
     let mut format_5 = alloc::vec![1];
     format_5.extend(2u32.to_be_bytes());
@@ -959,20 +1072,19 @@ fn a_new_group_starts_at_epoch_zero() {
             &env,
             &mut rng,
             CreateParams {
-                group_id: b"created".to_vec(),
-                cipher_suite: CipherSuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_ED25519,
-                credential: Credential::Basic {
-                    identity: b"alice".to_vec(),
-                },
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                lifetime: Lifetime {
-                    not_before: 0,
-                    not_after: crate::state::DEFAULT_MAX_LEAF_LIFETIME,
-                },
-                leaf_extensions: Extensions::default(),
                 extensions: extensions.clone(),
-                policy: Policy::default(),
+                ..CreateParams::new(
+                    b"created".to_vec(),
+                    CipherSuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_ED25519,
+                    Credential::Basic {
+                        identity: b"alice".to_vec(),
+                    },
+                    public,
+                    Lifetime {
+                        not_before: 0,
+                        not_after: crate::state::DEFAULT_MAX_LEAF_LIFETIME,
+                    },
+                )
             },
         )
         .unwrap();

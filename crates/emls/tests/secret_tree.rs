@@ -11,10 +11,7 @@ use emls_crypto_rustcrypto::RustCryptoProvider;
 use emls_test_vectors::{SecretTreeCase, load};
 
 /// A configuration that accepts every generation in the vectors.
-const WIDE: RatchetConfig = RatchetConfig {
-    out_of_order_tolerance: 1000,
-    maximum_forward_distance: 100_000,
-};
+const WIDE: RatchetConfig = RatchetConfig::new(1000, 100_000);
 
 /// The MTI suite's operations.
 fn mti() -> &'static dyn SuiteOps {
@@ -194,10 +191,7 @@ fn updates_touch_only_what_changes() {
 #[test]
 fn out_of_order_window() {
     let ops = mti();
-    let config = RatchetConfig {
-        out_of_order_tolerance: 2,
-        maximum_forward_distance: 10,
-    };
+    let config = RatchetConfig::new(2, 10);
     let mut tree = SecretTree::new(TreeSize::new(2).unwrap(), Secret::new(vec![1; 32]));
     let kind = RatchetKind::Handshake;
     let (_, u) = tree
@@ -268,10 +262,7 @@ fn sender_and_receiver_agree() {
 #[test]
 fn kept_keys_are_deleted_when_the_window_moves_past_them() {
     let ops = mti();
-    let config = RatchetConfig {
-        out_of_order_tolerance: 2,
-        maximum_forward_distance: 10,
-    };
+    let config = RatchetConfig::new(2, 10);
     let kind = RatchetKind::Application;
     let mut tree = SecretTree::new(TreeSize::new(2).unwrap(), Secret::new(vec![3; 32]));
     let (_, u) = tree

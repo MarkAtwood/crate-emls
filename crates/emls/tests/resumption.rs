@@ -14,8 +14,8 @@ use emls::group::{
 };
 use emls::key_package::NewKeyPackage;
 use emls::messages::{
-    Capabilities, CipherSuite, Extension, ExtensionType, Extensions, MlsMessage, MlsMessageBody,
-    Proposal, ProtocolVersion, Psk, ReInit, ResumptionPskUsage,
+    CipherSuite, Extension, ExtensionType, Extensions, MlsMessage, MlsMessageBody, Proposal,
+    ProtocolVersion, Psk, ReInit, ResumptionPskUsage,
 };
 use emls::registry::Registry;
 use emls::state::Policy;
@@ -51,10 +51,7 @@ fn try_commit(
     proposals: Vec<Proposal>,
     psks: &dyn PskStore,
 ) -> Result<emls::group::CommitOutput, Error> {
-    let options = CommitOptions {
-        proposals,
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_proposals(proposals);
     let step = member.group.commit(env, rng, options, psks)?;
     drive(
         step,
@@ -121,10 +118,7 @@ fn reinitialization() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::ReInit(reinit.clone())],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::ReInit(reinit.clone())]),
     );
     for member in [&mut bob, &mut carol] {
         let got = deliver(&env, member, &m);
@@ -238,10 +232,7 @@ fn reinit_with_other_parameters_is_refused() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::ReInit(reinit)],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::ReInit(reinit)]),
     );
     deliver(&env, &mut bob, &m);
     deliver(&env, &mut carol, &m);
@@ -382,10 +373,7 @@ fn a_reinit_psk_nonce_has_the_new_suites_length() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::ReInit(reinit)],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::ReInit(reinit)]),
     );
     let nonce_len = |usage| {
         alice
@@ -468,10 +456,7 @@ fn a_reinit_psk_for_another_epoch_is_refused() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::ReInit(reinit.clone())],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::ReInit(reinit.clone())]),
     );
     deliver(&env, &mut bob, &m);
     deliver(&env, &mut carol, &m);
@@ -531,11 +516,11 @@ fn a_branch_into_another_suite_is_refused() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"branch-3".to_vec(),
-            cipher_suite: CipherSuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_ED25519,
-            credential: credential("alice"),
-            signature_key: alice
+        CreateParams::new(
+            b"branch-3".to_vec(),
+            CipherSuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_ED25519,
+            credential("alice"),
+            alice
                 .group
                 .state()
                 .tree()
@@ -543,12 +528,8 @@ fn a_branch_into_another_suite_is_refused() {
                 .expect("Alice's leaf")
                 .signature_key
                 .clone(),
-            capabilities: Capabilities::default(),
-            lifetime: common::MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+            common::MAX_LIFETIME,
+        ),
     )
     .expect("creation starts");
     let created = drive(
@@ -633,10 +614,7 @@ fn a_branch_may_include_a_member_removed_after_the_psk_epoch() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(emls::tree::LeafIndex(2))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(emls::tree::LeafIndex(2))]),
     );
     deliver(&env, &mut bob, &m);
 
@@ -688,10 +666,8 @@ fn a_branch_may_not_include_a_member_added_after_the_psk_epoch() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(dave_in_old.key_package))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(dave_in_old.key_package))]),
     );
 
     let sub = create(&env, rng, b"branch-5", "alice", Extensions::default());
@@ -782,10 +758,7 @@ fn reinitialized(env: &Env<'_>, rng: &mut TestRng, reinit: &ReInit) -> [Member; 
         env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::ReInit(reinit.clone())],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::ReInit(reinit.clone())]),
     );
     deliver(env, &mut bob, &m);
     deliver(env, &mut carol, &m);
@@ -1034,13 +1007,10 @@ fn a_branch_welcome_with_a_stranger_is_refused_by_its_joiner() {
         &env,
         rng,
         &mut with_dave,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Add(Box::new(bob_then.key_package)),
-                Proposal::Add(Box::new(dave_then.key_package)),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Add(Box::new(bob_then.key_package)),
+            Proposal::Add(Box::new(dave_then.key_package)),
+        ]),
     );
     assert_eq!(with_dave.group.state().epoch(), alice.group.state().epoch());
 
@@ -1102,10 +1072,7 @@ fn a_reinit_welcome_leaving_a_member_out_is_refused_by_its_joiner() {
             &env,
             rng,
             &mut without_carol,
-            CommitOptions {
-                proposals: vec![proposal],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![proposal]),
         );
     }
     assert_eq!(
@@ -1171,21 +1138,7 @@ fn an_external_commit_may_not_carry_a_linking_psk() {
             rng,
             &gi,
             None,
-            ExternalJoinParams {
-                credential: credential("bob"),
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                leaf_extensions: Extensions::default(),
-                resync: None,
-                authenticated_data: Vec::new(),
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: vec![psk],
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(credential("bob"), public).with_psks(vec![psk]),
             &bob.group,
         )
         .and_then(|step| {

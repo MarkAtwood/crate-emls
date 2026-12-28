@@ -82,10 +82,7 @@ fn mls_rs_handshakes_as_private_messages() {
     let (commit, welcome) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
     );
     mls_rs_receive(&mut bob_group, &commit);
     let (mut carol_group, _) = carol
@@ -138,11 +135,9 @@ fn padding_both_ways() {
     let (commit, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            padding: Padding::Bytes(777),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_wire_format(WireFormat::PRIVATE_MESSAGE)
+            .with_padding(Padding::Bytes(777)),
     );
     mls_rs_receive(&mut bob_group, &commit);
     agree(&[&alice, &bob_group]);
@@ -215,13 +210,8 @@ fn out_of_order_within_an_epoch() {
         "{err:?}"
     );
 
-    let policy = Policy {
-        ratchet: RatchetConfig {
-            out_of_order_tolerance: 64,
-            ..RatchetConfig::default()
-        },
-        ..Policy::default()
-    };
+    let policy =
+        Policy::default().with_ratchet(RatchetConfig::default().with_out_of_order_tolerance(64));
     let _ = alice.group().set_policy(policy).expect("sets the policy");
     let messages: Vec<MlsMessage> = (0..20u8)
         .map(|i| mls_rs_send(&mut bob_group, &[i]))

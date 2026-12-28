@@ -38,10 +38,7 @@ fn emls_creates_mls_rs_joins() {
     let (_, welcome) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(kp))]),
     );
     let (mut bob_group, _) = bob
         .join_group(None, &to_mls_rs(&welcome.expect("a Welcome")), mls_rs_now())
@@ -73,10 +70,7 @@ fn emls_creates_mls_rs_joins() {
     let (m, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
     );
     mls_rs_receive(&mut bob_group, &m);
     agree(&[&alice, &bob_group]);
@@ -85,10 +79,7 @@ fn emls_creates_mls_rs_joins() {
     let (m, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(1))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(1))]),
     );
     assert!(
         removed(mls_rs_receive(&mut bob_group, &m)),
@@ -155,10 +146,7 @@ fn mls_rs_creates_emls_joins() {
     let (m, _) = bob.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(carol_leaf))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(carol_leaf))]),
     );
     mls_rs_receive(&mut alice_group, &m);
     assert!(removed(mls_rs_receive(&mut carol_group, &m)));
@@ -233,10 +221,7 @@ fn signature_keys_rotate_both_ways() {
     let (_, welcome) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(kp))]),
     );
     let (mut bob_group, _) = bob
         .join_group(None, &to_mls_rs(&welcome.expect("a Welcome")), mls_rs_now())
@@ -265,10 +250,7 @@ fn signature_keys_rotate_both_ways() {
     let (commit, welcome) = alice.commit_rotating(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(kp))]),
     );
     mls_rs_receive(&mut bob_group, &commit);
     let (mut carol_group, _) = carol

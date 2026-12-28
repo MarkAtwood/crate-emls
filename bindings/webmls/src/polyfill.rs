@@ -353,10 +353,7 @@ impl Polyfill {
             ops,
             key: &identity.private_key,
         };
-        let options = CommitOptions {
-            proposals,
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default().with_proposals(proposals);
         let step = group.commit(&env, &mut *self.rng, options, &NoPsks)?;
         let out = drive(step, &env, &mut *self.rng, &signer)?;
         let changes = group.stage(&out.staged)?;
@@ -502,15 +499,15 @@ impl Polyfill {
             let now = (s.clock)();
             let env = env(now);
             let ops = suite(CipherSuite(identity.cipher_suite))?;
-            let params = KeyPackageParams {
-                cipher_suite: CipherSuite(identity.cipher_suite),
-                credential: REGISTRY.decode::<Credential>(&credential)?,
-                signature_key: identity.public_key.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: lifetime(now),
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            };
+            let params = KeyPackageParams::new(
+                CipherSuite(identity.cipher_suite),
+                REGISTRY.decode::<Credential>(&credential)?,
+                identity.public_key.clone(),
+                lifetime(now),
+            )
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default());
             let signer = KeySigner {
                 ops,
                 key: &identity.private_key,
@@ -545,17 +542,17 @@ impl Polyfill {
             s.rng
                 .fill(&mut group_id)
                 .map_err(emls_crypto::CryptoError::from)?;
-            let params = CreateParams {
-                group_id: group_id.clone(),
-                cipher_suite: suite_id,
-                credential: REGISTRY.decode::<Credential>(&credential)?,
-                signature_key: identity.public_key.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: lifetime(now),
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-                policy: Policy::default(),
-            };
+            let params = CreateParams::new(
+                group_id.clone(),
+                suite_id,
+                REGISTRY.decode::<Credential>(&credential)?,
+                identity.public_key.clone(),
+                lifetime(now),
+            )
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default())
+            .with_policy(Policy::default());
             let signer = KeySigner {
                 ops,
                 key: &identity.private_key,

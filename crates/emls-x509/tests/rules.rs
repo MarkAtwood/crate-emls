@@ -334,14 +334,12 @@ impl Member {
         proposals: Vec<Proposal>,
         leaf_credential: Option<Credential>,
     ) -> emls::Result<(MlsMessage, Option<MlsMessage>)> {
-        let options = CommitOptions {
-            proposals,
-            leaf: leaf_credential.map(|credential| LeafChange {
-                credential: Some(credential),
-                ..LeafChange::default()
-            }),
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default()
+            .with_proposals(proposals)
+            .with_leaf(
+                leaf_credential
+                    .map(|credential| LeafChange::default().with_credential(Some(credential))),
+            );
         let step = self.group.commit(env, rng, options, &NoPsks)?;
         let out = drive(
             step,
@@ -367,15 +365,15 @@ fn key_package(
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: device.suite,
+        KeyPackageParams::new(
+            device.suite,
             credential,
-            signature_key: device.public.clone(),
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+            device.public.clone(),
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default()),
     )?;
     drive(
         step,
@@ -398,17 +396,17 @@ fn create(
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"x509".to_vec(),
-            cipher_suite: device.suite,
+        CreateParams::new(
+            b"x509".to_vec(),
+            device.suite,
             credential,
-            signature_key: device.public.clone(),
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+            device.public.clone(),
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default())
+        .with_policy(Policy::default()),
     )?;
     let group = drive(
         step,

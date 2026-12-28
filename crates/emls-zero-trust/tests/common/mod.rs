@@ -360,10 +360,7 @@ pub(crate) fn commit(
     by: &mut Member,
     proposals: Vec<Proposal>,
 ) -> Result<emls::group::CommitOutput, Error> {
-    let options = CommitOptions {
-        proposals,
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_proposals(proposals);
     let step = by.group.commit(env, rng, options, &NoPsks)?;
     drive(
         step,
@@ -420,17 +417,17 @@ pub(crate) fn create(
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: GROUP_ID.to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("member 0"),
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions,
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            GROUP_ID.to_vec(),
+            SUITE,
+            credential("member 0"),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(leaf_extensions())
+        .with_extensions(extensions)
+        .with_policy(Policy::default()),
     )?;
     let group = drive(
         step,
@@ -478,15 +475,14 @@ pub(crate) fn key_package(
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential(&format!("member {i}")),
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(
+            SUITE,
+            credential(&format!("member {i}")),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(leaf_extensions()),
     )
     .expect("starts");
     let kp = drive(

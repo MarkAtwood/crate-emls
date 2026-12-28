@@ -14,9 +14,9 @@ use emls::key_package::{
 };
 use emls::messages::Node;
 use emls::messages::{
-    Capabilities, CipherSuite, Extension, ExtensionType, Extensions, GroupContext, GroupInfo,
-    GroupSecrets, MlsMessage, MlsMessageBody, PathSecret, PreSharedKeyId, Proposal,
-    ProtocolVersion, Psk, RatchetTree, Welcome,
+    CipherSuite, Extension, ExtensionType, Extensions, GroupContext, GroupInfo, GroupSecrets,
+    MlsMessage, MlsMessageBody, PathSecret, PreSharedKeyId, Proposal, ProtocolVersion, Psk,
+    RatchetTree, Welcome,
 };
 use emls::registry::Registry;
 use emls::schedule;
@@ -218,12 +218,10 @@ fn invitation(rng: &mut TestRng) -> (Member, NewKeyPackage, Welcome) {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob.key_package.clone()))],
-            force_path: true,
-            ratchet_tree_in_welcome: true,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob.key_package.clone()))])
+            .with_force_path(true)
+            .with_ratchet_tree_in_welcome(true),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("an Add produces a Welcome").body else {
         panic!("expected a Welcome")
@@ -291,11 +289,9 @@ fn a_tree_not_matching_the_tree_hash_is_refused() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob.key_package.clone()))],
-            force_path: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob.key_package.clone()))])
+            .with_force_path(false),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("an Add produces a Welcome").body else {
         panic!("expected a Welcome")
@@ -321,10 +317,7 @@ fn a_tree_not_matching_the_tree_hash_is_refused() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            force_path: true,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_force_path(true),
     );
     let later = alice.group.state().tree().to_message();
     assert_ne!(later, tree);
@@ -669,15 +662,13 @@ fn welcome_psks_keep_the_proposal_order() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![
+            CommitOptions::default()
+                .with_proposals(vec![
                     Proposal::Psk(ids[0].clone()),
                     Proposal::Add(Box::new(bob.key_package.clone())),
                     Proposal::Psk(ids[1].clone()),
-                ],
-                ratchet_tree_in_welcome: true,
-                ..CommitOptions::default()
-            },
+                ])
+                .with_ratchet_tree_in_welcome(true),
             &store,
         )
         .expect("commit starts");
@@ -744,15 +735,12 @@ fn private_keys_of_another_keypackage_are_refused() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: other_suite,
-            credential: common::credential("bob"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: common::MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(
+            other_suite,
+            common::credential("bob"),
+            public,
+            common::MAX_LIFETIME,
+        ),
     )
     .expect("starts");
     let other = drive(
@@ -769,10 +757,8 @@ fn private_keys_of_another_keypackage_are_refused() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob.key_package.clone()))]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("a Welcome").body else {
         panic!("a Welcome")
@@ -825,14 +811,12 @@ fn a_commit_makes_one_welcome_per_joiner() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![
+            CommitOptions::default()
+                .with_proposals(vec![
                     Proposal::Add(Box::new(bob.key_package.clone())),
                     Proposal::Add(Box::new(carol.key_package.clone())),
-                ],
-                welcome_per_joiner: true,
-                ..CommitOptions::default()
-            },
+                ])
+                .with_welcome_per_joiner(true),
             &NoPsks,
         )
         .expect("commit starts");

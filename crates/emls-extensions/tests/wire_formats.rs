@@ -16,7 +16,9 @@ use emls::{Env, Error};
 use emls_codec::{Encode, decode_exact};
 use emls_crypto::{CryptoProvider, SignaturePrivateKey, SuiteOps};
 use emls_crypto_rustcrypto::RustCryptoProvider;
-use emls_extensions::{REQUIRED_WIRE_FORMATS, SUPPORTED_WIRE_FORMATS, WireFormats};
+use emls_extensions::{
+    REQUIRED_WIRE_FORMATS, Registration, SUPPORTED_WIRE_FORMATS, ValidationPolicy, WireFormats,
+};
 use emls_test_vectors::TestRng;
 
 /// The suite used.
@@ -32,10 +34,19 @@ const MAX_LIFETIME: Lifetime = Lifetime {
 /// An add-on wire format the tests require.
 const CUSTOM: WireFormat = WireFormat(0xf0f0);
 
-/// A registry with the extension.
+/// A registry with the extension, making the leaf check that
+/// [`ValidationPolicy::skip_leaf_wire_formats`] relaxes.
+///
+/// The default does not make it, because mimid does not send
+/// `supported_wire_formats` at all. These tests are about the check, so
+/// they ask for it rather than take whatever the default is.
 fn registry() -> Registry {
     let mut registry = Registry::new();
-    emls_extensions::register(&mut registry, []);
+    emls_extensions::register_with(
+        &mut registry,
+        Registration::default()
+            .with_policy(ValidationPolicy::default().with_skip_leaf_wire_formats(false)),
+    );
     registry
 }
 
@@ -92,19 +103,19 @@ fn create(
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"wire-formats".to_vec(),
-            cipher_suite: SUITE,
-            credential: Credential::Basic {
+        CreateParams::new(
+            b"wire-formats".to_vec(),
+            SUITE,
+            Credential::Basic {
                 identity: b"alice".to_vec(),
             },
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: supporting(formats),
-            extensions,
-            policy: Policy::default(),
-        },
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(supporting(formats))
+        .with_extensions(extensions)
+        .with_policy(Policy::default()),
     )?;
     let group = drive(step, env, rng, &signer(&sig))?.group;
     Ok((group, sig))
@@ -121,17 +132,16 @@ fn key_package(
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: Credential::Basic {
+        KeyPackageParams::new(
+            SUITE,
+            Credential::Basic {
                 identity: name.as_bytes().to_vec(),
             },
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: supporting(formats),
-            extensions: Extensions::default(),
-        },
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(supporting(formats)),
     )
     .expect("starts");
     drive(step, env, rng, &signer(&sig)).expect("creates")
@@ -148,10 +158,7 @@ fn commit(
     let step = group.commit(
         env,
         rng,
-        CommitOptions {
-            proposals,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(proposals),
         &NoPsks,
     )?;
     let out = drive(step, env, rng, &signer(sig))?;

@@ -14,10 +14,7 @@ use emls::group::{
     CommitOptions, CreateParams, ExternalJoinParams, Group, JoinInput, NoPsks, Received,
 };
 use emls::key_package::{KeyPackageParams, NewKeyPackage, create_key_package};
-use emls::messages::{
-    Capabilities, CipherSuite, Credential, Extensions, Lifetime, MlsMessage, MlsMessageBody,
-    Proposal,
-};
+use emls::messages::{CipherSuite, Credential, Lifetime, MlsMessage, MlsMessageBody, Proposal};
 use emls::registry::Registry;
 use emls::state::{Changes, PartKey, Policy};
 use emls::step::{KeySigner, Resume as _, Step, drive};
@@ -127,15 +124,12 @@ fn key_package(env: &Env<'_>, rng: &mut dyn RandomSource, bob: &Client) -> Res<N
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: bob.credential(),
-            signature_key: bob.public.clone(),
-            capabilities: Capabilities::default(),
-            lifetime: lifetime(env.now),
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(
+            SUITE,
+            bob.credential(),
+            bob.public.clone(),
+            lifetime(env.now),
+        ),
     )?;
     let new_kp = drive(step, env, rng, &bob.signer(ops))?;
     // `new_kp.key_package` is published. `new_kp.private` holds the init
@@ -154,17 +148,13 @@ fn create_group(env: &Env<'_>, rng: &mut dyn RandomSource, alice: &mut Client) -
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"migration".to_vec(),
-            cipher_suite: SUITE,
-            credential: alice.credential(),
-            signature_key: alice.public.clone(),
-            capabilities: Capabilities::default(),
-            lifetime: lifetime(env.now),
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"migration".to_vec(),
+            SUITE,
+            alice.credential(),
+            alice.public.clone(),
+            lifetime(env.now),
+        ),
     )?;
     let created = drive(step, env, rng, &alice.signer(ops))?;
     alice.persist(&created.changes);
@@ -189,10 +179,8 @@ fn add(
     let step = group.commit(
         env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
         &NoPsks,
     )?;
     let out = drive(step, env, rng, &alice.signer(ops))?;
@@ -389,21 +377,8 @@ fn external_join(
         rng,
         &group_info,
         None, // the tree, when the GroupInfo does not carry it
-        ExternalJoinParams {
-            credential: carol.credential(),
-            signature_key: carol.public.clone(),
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None, // or Some(old_leaf) to replace an old membership
-            authenticated_data: Vec::new(),
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        // add .with_resync(Some(old_leaf)) to replace an old membership
+        ExternalJoinParams::new(carol.credential(), carol.public.clone()),
         &NoPsks,
     )?;
     let joined = drive(step, env, rng, &carol.signer(ops))?;
@@ -503,21 +478,9 @@ fn rejoin(
         rng,
         &group_info,
         None,
-        ExternalJoinParams {
-            credential: bob.credential(), // identifiers the group accepts for Bob
-            signature_key: bob.public.clone(),
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: Some(old_leaf), // the commit also removes Bob's old leaf
-            authenticated_data: Vec::new(),
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        // `bob.credential()` is the identifier the group accepts for Bob;
+        // the resync makes the commit remove his old leaf as well.
+        ExternalJoinParams::new(bob.credential(), bob.public.clone()).with_resync(Some(old_leaf)),
         &NoPsks,
     )?;
     let joined = drive(step, env, rng, &bob.signer(ops))?;

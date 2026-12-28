@@ -42,25 +42,22 @@ fn create(
     let step = Group::create(
         env,
         &mut OsRandom,
-        CreateParams {
-            group_id: group_id.to_vec(),
-            cipher_suite: suite,
-            credential: Credential::Basic {
+        CreateParams::new(
+            group_id.to_vec(),
+            suite,
+            Credential::Basic {
                 identity: b"alice".to_vec(),
             },
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: Lifetime {
+            public,
+            Lifetime {
                 not_before: 0,
                 not_after: u64::MAX,
             },
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy {
-                lifetime: LifetimePolicy::Skip,
-                ..Policy::default()
-            },
-        },
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default())
+        .with_policy(Policy::default().with_lifetime(LifetimePolicy::Skip)),
     )
     .expect("starts");
     let signer = KeySigner {
@@ -100,10 +97,7 @@ fn reinit_psk_nonce_has_the_new_suites_hash_length() {
         .commit(
             &env,
             &mut OsRandom,
-            CommitOptions {
-                proposals: vec![Proposal::ReInit(reinit)],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![Proposal::ReInit(reinit)]),
             &NoPsks,
         )
         .expect("the ReInit commit starts");
@@ -121,10 +115,7 @@ fn reinit_psk_nonce_has_the_new_suites_hash_length() {
     let step = new.commit(
         &env,
         &mut OsRandom,
-        CommitOptions {
-            proposals: vec![Proposal::Psk(psk.clone())],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Psk(psk.clone())]),
         &old,
     );
     let committed = step.and_then(|step| {

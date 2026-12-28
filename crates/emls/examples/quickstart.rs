@@ -95,19 +95,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"quickstart".to_vec(),
-            cipher_suite: SUITE,
-            credential: Credential::Basic {
+        CreateParams::new(
+            b"quickstart".to_vec(),
+            SUITE,
+            Credential::Basic {
                 identity: b"alice".to_vec(),
             },
-            signature_key: alice_public,
-            capabilities: Capabilities::default(),
+            alice_public,
             lifetime,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default())
+        .with_policy(Policy::default()),
     )?;
     let created = drive(step, &env, rng, &alice_signer)?;
     let mut alice = created.group;
@@ -117,17 +117,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: Credential::Basic {
+        KeyPackageParams::new(
+            SUITE,
+            Credential::Basic {
                 identity: b"bob".to_vec(),
             },
-            signature_key: bob_public,
-            capabilities: Capabilities::default(),
+            bob_public,
             lifetime,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default()),
     )?;
     let bob_kp = drive(step, &env, rng, &bob_signer)?;
 
@@ -138,10 +138,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let step = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
         &NoPsks,
     )?;
     let out = drive(step, &env, rng, &alice_signer)?;

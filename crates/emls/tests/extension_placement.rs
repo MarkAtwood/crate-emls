@@ -88,17 +88,15 @@ fn capabilities() -> Capabilities {
 
 /// Starts creating a group whose context carries `group_extensions`.
 fn create_params(public: Vec<u8>, group_extensions: Extensions) -> CreateParams {
-    CreateParams {
-        group_id: b"placement".to_vec(),
-        cipher_suite: SUITE,
-        credential: credential("alice"),
-        signature_key: public,
-        capabilities: capabilities(),
-        lifetime: MAX_LIFETIME,
-        leaf_extensions: Extensions::default(),
-        extensions: group_extensions,
-        policy: Policy::default(),
-    }
+    CreateParams::new(
+        b"placement".to_vec(),
+        SUITE,
+        credential("alice"),
+        public,
+        MAX_LIFETIME,
+    )
+    .with_capabilities(capabilities())
+    .with_extensions(group_extensions)
 }
 
 /// Creates Alice's group in `env`, its context carrying `group_extensions`
@@ -132,15 +130,8 @@ fn bob_key_package(env: &Env<'_>, rng: &mut TestRng) -> (NewKeyPackage, Signatur
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("bob"), public, MAX_LIFETIME)
+            .with_capabilities(capabilities()),
     )
     .expect("KeyPackage starts");
     let kp = drive(
@@ -168,10 +159,8 @@ fn add_bob(
         alice_env,
         rng,
         alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob.key_package.clone()))]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("an Add produces a Welcome").body else {
         panic!("expected a Welcome")
@@ -216,10 +205,8 @@ fn group_context_refuses_leaf_and_group_info_extensions() {
         ExtensionType::RATCHET_TREE,
         ExtensionType::EXTERNAL_PUB,
     ] {
-        let options = CommitOptions {
-            proposals: vec![Proposal::GroupContextExtensions(extensions(ty))],
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default()
+            .with_proposals(vec![Proposal::GroupContextExtensions(extensions(ty))]);
         let result = alice.group.commit(&env, rng, options, &NoPsks).map(|_| ());
         assert_eq!(
             result,
@@ -369,11 +356,11 @@ fn receivers_refuse_misplaced_extensions() {
         &alice_env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::GroupContextExtensions(extensions(LEAF_ONLY))],
-            include_cached: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::GroupContextExtensions(extensions(
+                LEAF_ONLY,
+            ))])
+            .with_include_cached(false),
     );
     assert_eq!(
         bob.process(&bob_env, &commit, &NoPsks).map(|_| ()),

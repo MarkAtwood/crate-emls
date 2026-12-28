@@ -59,23 +59,23 @@ fn create(
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"rto".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: Capabilities {
-                extensions: vec![RATCHET_TREE_SOURCE_DOMAINS],
-                ..Capabilities::default()
-            },
-            lifetime: Lifetime {
+        CreateParams::new(
+            b"rto".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            Lifetime {
                 not_before: 0,
                 not_after: emls::state::DEFAULT_MAX_LEAF_LIFETIME,
             },
-            leaf_extensions: Extensions::default(),
-            extensions,
-            policy: Policy::default(),
-        },
+        )
+        .with_capabilities(Capabilities {
+            extensions: vec![RATCHET_TREE_SOURCE_DOMAINS],
+            ..Capabilities::default()
+        })
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(extensions)
+        .with_policy(Policy::default()),
     )?;
     let group = drive(
         step,
@@ -237,18 +237,15 @@ fn hubs_rebuild_partial_group_infos() {
         let step = create_key_package(
             &env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: credential("bob"),
-                signature_key: bob_pub,
-                capabilities: Capabilities::default(),
-                lifetime: Lifetime {
+            KeyPackageParams::new(
+                SUITE,
+                credential("bob"),
+                bob_pub,
+                Lifetime {
                     not_before: 0,
                     not_after: emls::state::DEFAULT_MAX_LEAF_LIFETIME,
                 },
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            ),
         )
         .expect("starts");
         let kp = drive(
@@ -261,10 +258,8 @@ fn hubs_rebuild_partial_group_infos() {
             },
         )
         .expect("creates");
-        let options = CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package))],
-            ..CommitOptions::default()
-        };
+        let options =
+            CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(kp.key_package))]);
         let signer = KeySigner {
             ops: ops(),
             key: &sig,

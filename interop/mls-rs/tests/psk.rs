@@ -229,10 +229,7 @@ fn branches_both_ways() {
     let (_, welcome) = bob3.commit_from(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Psk(psk), alice_kp],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Psk(psk), alice_kp]),
         bob.group.as_ref(),
     );
     let (alice_sub, _) = alice_group
@@ -370,10 +367,8 @@ fn emls_reinitializes_with_a_suite_change() {
     let (_, welcome) = alice7.commit_from(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Psk(psk), Proposal::Add(Box::new(bob7_kp))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Psk(psk), Proposal::Add(Box::new(bob7_kp))]),
         alice.group.as_ref(),
     );
     let (bob7, _) = reinit_client

@@ -42,24 +42,19 @@ fn grease_values_are_ignored() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: public,
-            capabilities: Capabilities {
+        KeyPackageParams::new(SUITE, credential("bob"), public, MAX_LIFETIME)
+            .with_capabilities(Capabilities {
                 cipher_suites: vec![SUITE, CipherSuite(0x0a0a)],
                 extensions: vec![ExtensionType(0x1a1a), grease],
                 proposals: vec![ProposalType(0x2a2a)],
                 credentials: vec![CredentialType::BASIC, CredentialType(0x3a3a)],
                 ..Capabilities::default()
-            },
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions(vec![Extension {
+            })
+            .with_leaf_extensions(Extensions(vec![Extension {
                 extension_type: grease,
                 extension_data: b"grease".to_vec(),
-            }]),
-            extensions: Extensions::default(),
-        },
+            }]))
+            .with_extensions(Extensions::default()),
     )
     .expect("starts");
     let kp = drive(
@@ -77,10 +72,8 @@ fn grease_values_are_ignored() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(kp.key_package.clone()))]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("an Add produces a Welcome").body else {
         panic!("a Welcome")
@@ -155,15 +148,10 @@ fn the_grease_helpers_produce_acceptable_values() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: public,
-            capabilities: capabilities.clone(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions,
-            extensions,
-        },
+        KeyPackageParams::new(SUITE, credential("bob"), public, MAX_LIFETIME)
+            .with_capabilities(capabilities.clone())
+            .with_leaf_extensions(leaf_extensions)
+            .with_extensions(extensions),
     )
     .expect("starts");
     let kp = drive(step, &env, rng, &signer).expect("creates");
@@ -171,10 +159,8 @@ fn the_grease_helpers_produce_acceptable_values() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(kp.key_package.clone()))]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("an Add produces a Welcome").body else {
         panic!("a Welcome")
@@ -206,14 +192,11 @@ fn the_grease_helpers_produce_acceptable_values() {
         &env,
         rng,
         &mut bob,
-        CommitOptions {
-            leaf: Some(LeafChange {
-                capabilities: Some(capabilities),
-                extensions: Some(leaf_extensions),
-                ..LeafChange::default()
-            }),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_leaf(Some(
+            LeafChange::default()
+                .with_capabilities(Some(capabilities))
+                .with_extensions(Some(leaf_extensions)),
+        )),
     );
     let (received, _) = alice
         .group
@@ -277,21 +260,7 @@ fn group_infos_carry_the_callers_extensions() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: credential("carol"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: Vec::new(),
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential("carol"), public),
         &NoPsks,
     )
     .expect("the join starts");
@@ -311,11 +280,9 @@ fn group_infos_carry_the_callers_extensions() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(dave.key_package.clone()))],
-            group_info_extensions: extra.clone(),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(dave.key_package.clone()))])
+            .with_group_info_extensions(extra.clone()),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("a Welcome").body else {
         panic!("a Welcome")
@@ -380,11 +347,9 @@ fn group_infos_carry_the_callers_extensions() {
             .commit(
                 &env,
                 rng,
-                CommitOptions {
-                    proposals: vec![Proposal::Add(Box::new(erin.key_package))],
-                    group_info_extensions: extensions.clone(),
-                    ..CommitOptions::default()
-                },
+                CommitOptions::default()
+                    .with_proposals(vec![Proposal::Add(Box::new(erin.key_package))])
+                    .with_group_info_extensions(extensions.clone()),
                 &NoPsks,
             )
             .map(|_| ());

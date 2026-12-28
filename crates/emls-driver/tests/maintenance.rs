@@ -150,17 +150,17 @@ fn alice_and_bob(registry: &Registry, rng: &mut TestRng, policy: Policy) -> (Dri
     let group = now(driver.create(
         &env,
         rng,
-        CreateParams {
-            group_id: GROUP.to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public.clone(),
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy,
-        },
+        CreateParams::new(
+            GROUP.to_vec(),
+            SUITE,
+            credential("alice"),
+            public.clone(),
+            MAX_LIFETIME,
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default())
+        .with_policy(policy),
         &KeySigner {
             ops: ops(),
             key: &key,
@@ -178,15 +178,7 @@ fn alice_and_bob(registry: &Registry, rng: &mut TestRng, policy: Policy) -> (Dri
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: public.clone(),
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("bob"), public.clone(), MAX_LIFETIME),
     )
     .expect("starts");
     let kp = now(drive(
@@ -204,10 +196,8 @@ fn alice_and_bob(registry: &Registry, rng: &mut TestRng, policy: Policy) -> (Dri
         &env,
         rng,
         &mut alice.group,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(kp.key_package.clone()))]),
         &NoPsks,
         &KeySigner {
             ops: ops(),
@@ -291,10 +281,7 @@ fn a_driven_member_rotates_its_signature_key() {
         &env,
         rng,
         &mut bob.group,
-        LeafChange {
-            signature_key: Some(new_public.clone()),
-            ..LeafChange::default()
-        },
+        LeafChange::default().with_signature_key(Some(new_public.clone())),
         WireFormat::PRIVATE_MESSAGE,
         Vec::new(),
         &keyring,
@@ -348,13 +335,9 @@ fn a_driven_member_rotates_its_signature_key() {
         &env,
         rng,
         &mut bob.group,
-        CommitOptions {
-            leaf: Some(LeafChange {
-                signature_key: Some(newer_public.clone()),
-                ..LeafChange::default()
-            }),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_leaf(Some(
+            LeafChange::default().with_signature_key(Some(newer_public.clone())),
+        )),
         &NoPsks,
         &Keyring { signers: &signers },
     ))
@@ -378,10 +361,7 @@ fn a_driven_member_rotates_its_signature_key() {
 #[test]
 fn the_driver_expires_past_epochs() {
     let registry = Registry::new();
-    let policy = Policy {
-        past_epoch_max_age: Some(10),
-        ..Policy::default()
-    };
+    let policy = Policy::default().with_past_epoch_max_age(Some(10));
     let rng = &mut TestRng::new(691);
     let (mut alice, _bob) = alice_and_bob(&registry, rng, policy);
     let env = env(&registry, 2);
@@ -431,6 +411,45 @@ fn the_driver_expires_past_epochs() {
     alice.reload(&registry);
 }
 
+/// Bob's removal is agreed, so he forgets his later-epoch keys through
+/// the driver. The erasures are written before his group changes: a
+/// store that fails leaves him holding the keys, so the call can be
+/// made again. Once written, his private path parts are gone from the
+/// store and the group reloaded from it has forgotten too.
+#[test]
+fn the_driver_forgets_later_epochs() {
+    let registry = Registry::new();
+    let rng = &mut TestRng::new(692);
+    let (_alice, mut bob) = alice_and_bob(&registry, rng, Policy::default());
+    let private = |bob: &Driven| {
+        bob.driver
+            .store()
+            .inner
+            .group(GROUP)
+            .expect("stored")
+            .keys()
+            .filter(|k| matches!(k, PartKey::PrivatePath(_)))
+            .count()
+    };
+    assert!(private(&bob) > 0, "a member holds private path parts");
+
+    let before = bob.group.state().clone();
+    bob.driver.store_mut().fail_next = true;
+    assert!(matches!(
+        now(bob.driver.forget_later_epochs(&mut bob.group)),
+        Err(DriverError::Store(Injected))
+    ));
+    assert_eq!(bob.group.state(), &before, "the keys are still held");
+    assert!(!bob.group.state().forgotten());
+    bob.reload(&registry);
+
+    now(bob.driver.forget_later_epochs(&mut bob.group)).expect("forgets");
+    assert!(bob.group.state().forgotten());
+    assert_eq!(private(&bob), 0, "no private path part is left");
+    bob.reload(&registry);
+    assert!(bob.group.state().forgotten(), "a restart has forgotten too");
+}
+
 /// Bob rejoins by external commit, removing his old leaf, and stores the
 /// new group; the driver then adopts his former group's epochs, storing
 /// them, so that the reloaded group reads what Alice sent before the
@@ -474,21 +493,8 @@ fn the_driver_adopts_a_rejoined_members_past_epochs() {
         rng,
         &group_info,
         None,
-        ExternalJoinParams {
-            credential: credential("bob"),
-            signature_key: bob.public.clone(),
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: Some(LeafIndex(1)),
-            authenticated_data: Vec::new(),
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential("bob"), bob.public.clone())
+            .with_resync(Some(LeafIndex(1))),
         &NoPsks,
     )
     .expect("the rejoin starts");

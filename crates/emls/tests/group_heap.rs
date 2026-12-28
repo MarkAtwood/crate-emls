@@ -74,10 +74,8 @@ fn a_two_member_group_holds_little_heap() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("an Add produces a Welcome").body else {
         panic!("expected a Welcome")

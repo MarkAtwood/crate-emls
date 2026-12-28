@@ -83,17 +83,15 @@ fn listing(types: &[ExtensionType]) -> Capabilities {
 /// The parameters for creating Alice's group, her leaf listing `caps` and
 /// the context carrying `context`.
 fn create_params(public: Vec<u8>, caps: Capabilities, context: Extensions) -> CreateParams {
-    CreateParams {
-        group_id: b"support".to_vec(),
-        cipher_suite: SUITE,
-        credential: credential("alice"),
-        signature_key: public,
-        capabilities: caps,
-        lifetime: MAX_LIFETIME,
-        leaf_extensions: Extensions::default(),
-        extensions: context,
-        policy: Policy::default(),
-    }
+    CreateParams::new(
+        b"support".to_vec(),
+        SUITE,
+        credential("alice"),
+        public,
+        MAX_LIFETIME,
+    )
+    .with_capabilities(caps)
+    .with_extensions(context)
 }
 
 /// Creates Alice's group, her leaf listing `caps` and the context carrying
@@ -135,15 +133,8 @@ fn bob_key_package(
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: public,
-            capabilities: caps,
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("bob"), public, MAX_LIFETIME)
+            .with_capabilities(caps),
     )
     .expect("starts");
     let kp = drive(
@@ -172,10 +163,8 @@ fn alice_adds_bob(
         env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob.key_package.clone()))]),
     );
     (alice, bob)
 }
@@ -306,10 +295,8 @@ fn a_joiner_refuses_a_context_some_member_does_not_support() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob.key_package.clone()))]),
     );
     let unlisted = forged_welcome(&alice, &bob, extensions(&[KNOWN]), &none);
     assert_eq!(join(&env, &unlisted, &bob), Err(UNSUPPORTED));
@@ -343,21 +330,8 @@ fn an_observer_refuses_a_context_some_member_does_not_support() {
             rng,
             gi,
             None,
-            ExternalJoinParams {
-                credential: credential("dave"),
-                signature_key: joiner_key.clone(),
-                capabilities: caps.clone(),
-                leaf_extensions: Extensions::default(),
-                resync: None,
-                authenticated_data: Vec::new(),
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(credential("dave"), joiner_key.clone())
+                .with_capabilities(caps.clone()),
             &NoPsks,
         )
         .map(|_| ())
@@ -421,21 +395,8 @@ fn an_external_joiner_refuses_a_context_it_does_not_support() {
             rng,
             &gi,
             None,
-            ExternalJoinParams {
-                credential: credential("dave"),
-                signature_key: joiner_key.clone(),
-                capabilities: caps.clone(),
-                leaf_extensions: Extensions::default(),
-                resync: None,
-                authenticated_data: Vec::new(),
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(credential("dave"), joiner_key.clone())
+                .with_capabilities(caps.clone()),
             &NoPsks,
         )
         .map(|_| ());
@@ -475,19 +436,13 @@ fn a_member_refuses_to_drop_a_context_extension() {
     let env = env(&registry);
     let rng = &mut TestRng::new(5);
     let alice = create_alice(&env, rng, listing(&[KNOWN]), extensions(&[KNOWN]));
-    let change = || LeafChange {
-        capabilities: Some(Capabilities::default()),
-        ..LeafChange::default()
-    };
+    let change = || LeafChange::default().with_capabilities(Some(Capabilities::default()));
     let committed = alice
         .group
         .commit(
             &env,
             rng,
-            CommitOptions {
-                leaf: Some(change()),
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_leaf(Some(change())),
             &NoPsks,
         )
         .map(|_| ());
@@ -498,20 +453,14 @@ fn a_member_refuses_to_drop_a_context_extension() {
         .map(|_| ());
     assert_eq!(updated, Err(UNSUPPORTED));
 
-    let kept = LeafChange {
-        capabilities: Some(listing(&[KNOWN])),
-        ..LeafChange::default()
-    };
+    let kept = LeafChange::default().with_capabilities(Some(listing(&[KNOWN])));
     // Only the start is under test: the commit it begins is dropped.
     let _ = alice
         .group
         .commit(
             &env,
             rng,
-            CommitOptions {
-                leaf: Some(kept),
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_leaf(Some(kept)),
             &NoPsks,
         )
         .expect("a leaf that keeps the extension is signed");

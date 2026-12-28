@@ -20,9 +20,7 @@ use common::{
 use emls::group::{CommitOptions, CreateParams, ExternalJoinParams, Group, LeafChange, NoPsks};
 use emls::hub::HubGroup;
 use emls::key_package::{KeyPackageParams, create_key_package};
-use emls::messages::{
-    Capabilities, Extension, ExtensionType, Extensions, ExternalSender, Proposal, WireFormat,
-};
+use emls::messages::{Extension, ExtensionType, Extensions, ExternalSender, Proposal, WireFormat};
 use emls::registry::Registry;
 use emls::state::Policy;
 use emls::step::{Resume, SignResponse, Signer, Step, drive};
@@ -139,15 +137,7 @@ fn key_package_signatures_are_verified() {
         create_key_package(
             &env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: credential("alice"),
-                signature_key: public.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: MAX_LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, credential("alice"), public.clone(), MAX_LIFETIME),
         )
         .expect("KeyPackage starts")
     });
@@ -164,17 +154,13 @@ fn creator_leaf_signature_is_verified() {
         Group::create(
             &env,
             rng,
-            CreateParams {
-                group_id: b"created".to_vec(),
-                cipher_suite: SUITE,
-                credential: credential("alice"),
-                signature_key: public.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: MAX_LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-                policy: Policy::default(),
-            },
+            CreateParams::new(
+                b"created".to_vec(),
+                SUITE,
+                credential("alice"),
+                public.clone(),
+                MAX_LIFETIME,
+            ),
         )
         .expect("creation starts")
     });
@@ -195,10 +181,8 @@ fn commit_signatures_are_verified() {
             .commit(
                 &env,
                 rng,
-                CommitOptions {
-                    proposals: vec![Proposal::Add(Box::new(bob.key_package.clone()))],
-                    ..CommitOptions::default()
-                },
+                CommitOptions::default()
+                    .with_proposals(vec![Proposal::Add(Box::new(bob.key_package.clone()))]),
                 &NoPsks,
             )
             .expect("commit starts")
@@ -220,11 +204,9 @@ fn commit_signed_by_the_wrong_key_is_refused() {
             .commit(
                 &env,
                 rng,
-                CommitOptions {
-                    proposals: vec![Proposal::Add(Box::new(bob.key_package.clone()))],
-                    force_path: false,
-                    ..CommitOptions::default()
-                },
+                CommitOptions::default()
+                    .with_proposals(vec![Proposal::Add(Box::new(bob.key_package.clone()))])
+                    .with_force_path(false),
                 &NoPsks,
             )
             .expect("commit starts")
@@ -266,21 +248,7 @@ fn external_join_signatures_are_verified() {
             rng,
             &gi,
             None,
-            ExternalJoinParams {
-                credential: credential("bob"),
-                signature_key: public.clone(),
-                capabilities: Capabilities::default(),
-                leaf_extensions: Extensions::default(),
-                resync: None,
-                authenticated_data: Vec::new(),
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(credential("bob"), public.clone()),
             &NoPsks,
         )
         .expect("the join starts")

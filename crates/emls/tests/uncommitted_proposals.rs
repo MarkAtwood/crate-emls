@@ -120,10 +120,7 @@ fn a_commit_without_cached_proposals_reports_them_all() {
         &env,
         rng,
         &alice,
-        CommitOptions {
-            include_cached: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_include_cached(false),
     );
     let message = out.message.clone();
     assert_eq!(uncommitted(merge(&env, &mut alice, out)), cached);

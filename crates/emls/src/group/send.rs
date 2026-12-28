@@ -57,6 +57,7 @@ const fn mls_message(body: MlsMessageBody) -> MlsMessage {
 
 /// What a new group starts with.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CreateParams {
     /// The group ID; RFC 9420 §11 recommends a random value of `Nh` bytes.
     pub group_id: Bytes,
@@ -77,6 +78,121 @@ pub struct CreateParams {
     pub extensions: Extensions,
     /// The caller's persisted choices.
     pub policy: Policy,
+}
+
+impl CreateParams {
+    /// A group with the fields that have no sensible default, and the
+    /// defaults for the rest: no capabilities beyond those the suite,
+    /// version and credential type add, no leaf or group context
+    /// extensions, and [`Policy::default`].
+    ///
+    /// Set the rest with the `with_` methods, which leaves this call to
+    /// supply every field a later version adds:
+    ///
+    /// ```
+    /// # use emls::{group::CreateParams, messages::{CipherSuite, Credential, Extensions, Lifetime}};
+    /// # fn f(credential: Credential, signature_key: Vec<u8>) {
+    /// let params = CreateParams::new(
+    ///     b"group".to_vec(),
+    ///     CipherSuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_ED25519,
+    ///     credential,
+    ///     signature_key,
+    ///     Lifetime { not_before: 0, not_after: u64::MAX },
+    /// )
+    /// .with_extensions(Extensions::default());
+    /// # let _ = params;
+    /// # }
+    /// ```
+    ///
+    /// `lifetime` is an argument rather than a defaulted field: it is
+    /// absolute seconds since the Unix epoch, so no default can be
+    /// right without the caller's clock, and a leaf that outlives its
+    /// keys is the failure RFC 9420 §7.2's bound exists to prevent.
+    #[must_use]
+    pub fn new(
+        group_id: Bytes,
+        cipher_suite: CipherSuite,
+        credential: Credential,
+        signature_key: Bytes,
+        lifetime: Lifetime,
+    ) -> Self {
+        Self {
+            group_id,
+            cipher_suite,
+            credential,
+            signature_key,
+            lifetime,
+            capabilities: Capabilities::default(),
+            leaf_extensions: Extensions::default(),
+            extensions: Extensions::default(),
+            policy: Policy::default(),
+        }
+    }
+
+    /// Sets [`Self::capabilities`], the creator's capabilities; the suite,
+    /// version and credential type are added if missing.
+    #[must_use]
+    pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Sets [`Self::leaf_extensions`], the creator's leaf extensions.
+    #[must_use]
+    pub fn with_leaf_extensions(mut self, leaf_extensions: Extensions) -> Self {
+        self.leaf_extensions = leaf_extensions;
+        self
+    }
+
+    /// Sets [`Self::extensions`], the group context extensions.
+    #[must_use]
+    pub fn with_extensions(mut self, extensions: Extensions) -> Self {
+        self.extensions = extensions;
+        self
+    }
+
+    /// Sets [`Self::policy`], the caller's persisted choices.
+    #[must_use]
+    pub fn with_policy(mut self, policy: Policy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Sets [`Self::group_id`], the group ID; RFC 9420 §11 recommends a
+    /// random value of `Nh` bytes.
+    #[must_use]
+    pub fn with_group_id(mut self, group_id: Bytes) -> Self {
+        self.group_id = group_id;
+        self
+    }
+
+    /// Sets [`Self::cipher_suite`], the cipher suite.
+    #[must_use]
+    pub fn with_cipher_suite(mut self, cipher_suite: CipherSuite) -> Self {
+        self.cipher_suite = cipher_suite;
+        self
+    }
+
+    /// Sets [`Self::credential`], the creator's credential.
+    #[must_use]
+    pub fn with_credential(mut self, credential: Credential) -> Self {
+        self.credential = credential;
+        self
+    }
+
+    /// Sets [`Self::signature_key`], the creator's signature public key.
+    #[must_use]
+    pub fn with_signature_key(mut self, signature_key: Bytes) -> Self {
+        self.signature_key = signature_key;
+        self
+    }
+
+    /// Sets [`Self::lifetime`], the creator's leaf lifetime.
+    #[must_use]
+    pub fn with_lifetime(mut self, lifetime: Lifetime) -> Self {
+        self.lifetime = lifetime;
+        self
+    }
 }
 
 /// A new group waiting for the creator's leaf signature.
@@ -170,7 +286,10 @@ pub struct Outgoing {
     /// receiver's [`Received::Application::generation`] reports it.
     /// `None` for a PublicMessage, which uses no ratchet key, and for an
     /// add-on wire format that does not key messages from the secret
-    /// tree.
+    /// tree. A delivery service that fans a message out to every member
+    /// sends the sender its own copy too; processing that copy reports
+    /// [`Received::OwnMessage`](crate::group::Received::OwnMessage) with
+    /// this generation.
     pub generation: Option<u32>,
 }
 
@@ -192,7 +311,10 @@ pub struct Sent {
     /// receiver's [`Received::Application::generation`] reports it.
     /// `None` for a PublicMessage, which uses no ratchet key, and for an
     /// add-on wire format that does not key messages from the secret
-    /// tree.
+    /// tree. A delivery service that fans a message out to every member
+    /// sends the sender its own copy too; processing that copy reports
+    /// [`Received::OwnMessage`](crate::group::Received::OwnMessage) with
+    /// this generation.
     pub generation: Option<u32>,
 }
 
@@ -219,6 +341,7 @@ pub enum CachedProposalMode {
 /// Not `Clone`: it may carry key material for one commit only
 /// ([`Self::first_path_secret`], [`LeafChange::encryption_key_seed`]).
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct CommitOptions {
     /// Proposals to include by value.
     pub proposals: Vec<Proposal>,
@@ -276,6 +399,116 @@ pub struct CommitOptions {
     pub group_info_extensions: Extensions,
 }
 
+impl CommitOptions {
+    /// Sets [`Self::proposals`], proposals to include by value.
+    #[must_use]
+    pub fn with_proposals(mut self, proposals: Vec<Proposal>) -> Self {
+        self.proposals = proposals;
+        self
+    }
+
+    /// Sets [`Self::include_cached`], whether to include cached proposals
+    /// by reference.
+    #[must_use]
+    pub fn with_include_cached(mut self, include_cached: bool) -> Self {
+        self.include_cached = include_cached;
+        self
+    }
+
+    /// Sets [`Self::cached_proposal_mode`], how to select cached proposals
+    /// when [`Self::include_cached`] is set.
+    #[must_use]
+    pub fn with_cached_proposal_mode(mut self, cached_proposal_mode: CachedProposalMode) -> Self {
+        self.cached_proposal_mode = cached_proposal_mode;
+        self
+    }
+
+    /// Sets [`Self::force_path`], whether to include a path even when no
+    /// proposal requires one.
+    #[must_use]
+    pub fn with_force_path(mut self, force_path: bool) -> Self {
+        self.force_path = force_path;
+        self
+    }
+
+    /// Sets [`Self::wire_format`], [`WireFormat::PUBLIC_MESSAGE`] lets a
+    /// hub validate the commit; [`WireFormat::PRIVATE_MESSAGE`] hides it.
+    #[must_use]
+    pub fn with_wire_format(mut self, wire_format: WireFormat) -> Self {
+        self.wire_format = wire_format;
+        self
+    }
+
+    /// Sets [`Self::ratchet_tree_in_welcome`], whether the Welcome's
+    /// GroupInfo carries the ratchet tree.
+    #[must_use]
+    pub fn with_ratchet_tree_in_welcome(mut self, ratchet_tree_in_welcome: bool) -> Self {
+        self.ratchet_tree_in_welcome = ratchet_tree_in_welcome;
+        self
+    }
+
+    /// Sets [`Self::welcome_per_joiner`], whether to make one Welcome per
+    /// added member, in [`CommitOutput::joiner_welcomes`], rather than one
+    /// for all of them in [`CommitOutput::welcome`].
+    #[must_use]
+    pub fn with_welcome_per_joiner(mut self, welcome_per_joiner: bool) -> Self {
+        self.welcome_per_joiner = welcome_per_joiner;
+        self
+    }
+
+    /// Sets [`Self::authenticated_data`], authenticated data for the commit
+    /// message.
+    #[must_use]
+    pub fn with_authenticated_data(mut self, authenticated_data: Bytes) -> Self {
+        self.authenticated_data = authenticated_data;
+        self
+    }
+
+    /// Sets [`Self::padding`], the zero padding of a commit sent as a
+    /// PrivateMessage, or through an add-on wire format that pads.
+    #[must_use]
+    pub fn with_padding(mut self, padding: Padding) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    /// Sets [`Self::leaf`], changes to the committer's own leaf, carried by
+    /// the commit's UpdatePath; setting it sends a path.
+    #[must_use]
+    pub fn with_leaf(mut self, leaf: Option<LeafChange>) -> Self {
+        self.leaf = leaf;
+        self
+    }
+
+    /// Sets [`Self::first_path_secret`], the first path secret of the
+    /// commit's UpdatePath, in place of one drawn from the RNG; setting it
+    /// sends a path.
+    #[must_use]
+    pub fn with_first_path_secret(mut self, first_path_secret: Option<FirstPathSecret>) -> Self {
+        self.first_path_secret = first_path_secret;
+        self
+    }
+
+    /// Sets [`Self::reuse_guard`], computes the reuse guard of the commit
+    /// when it is sent as a PrivateMessage, in place of a random one; see
+    /// [`ReuseGuard`].
+    #[must_use]
+    pub fn with_reuse_guard(mut self, reuse_guard: Option<ReuseGuard>) -> Self {
+        self.reuse_guard = reuse_guard;
+        self
+    }
+
+    /// Sets [`Self::group_info_extensions`], extensions to add to the
+    /// Welcome's GroupInfo after the ratchet tree, such as
+    /// [GREASE](crate::grease::extension) ones (RFC 9420 §12.4.3: its
+    /// creator "SHOULD include some random GREASE extensions").
+    #[must_use]
+    pub fn with_group_info_extensions(mut self, group_info_extensions: Extensions) -> Self {
+        self.group_info_extensions = group_info_extensions;
+        self
+    }
+}
+
 /// Changes a member makes to its own leaf, in its commit's UpdatePath
 /// (RFC 9420 §12.4) or an Update proposal (§12.1.2): each field set
 /// replaces the leaf's. Receivers check the new leaf as they check any
@@ -284,6 +517,7 @@ pub struct CommitOptions {
 ///
 /// Not `Clone`: it may carry a key seed for one leaf only.
 #[derive(Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LeafChange {
     /// A new signature public key, rotating the member's key.
     ///
@@ -317,6 +551,46 @@ pub struct LeafChange {
     /// the same key, which RFC 9420 forbids (§7.3, §12.1.2); see
     /// [`crate::seed`].
     pub encryption_key_seed: Option<KeySeed>,
+}
+
+impl LeafChange {
+    /// Sets [`Self::signature_key`], A new signature public key, rotating
+    /// the member's key.
+    #[must_use]
+    pub fn with_signature_key(mut self, signature_key: Option<Bytes>) -> Self {
+        self.signature_key = signature_key;
+        self
+    }
+
+    /// Sets [`Self::credential`], a new credential.
+    #[must_use]
+    pub fn with_credential(mut self, credential: Option<Credential>) -> Self {
+        self.credential = credential;
+        self
+    }
+
+    /// Sets [`Self::capabilities`], new capabilities.
+    #[must_use]
+    pub fn with_capabilities(mut self, capabilities: Option<Capabilities>) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Sets [`Self::extensions`], new leaf extensions.
+    #[must_use]
+    pub fn with_extensions(mut self, extensions: Option<Extensions>) -> Self {
+        self.extensions = extensions;
+        self
+    }
+
+    /// Sets [`Self::encryption_key_seed`], the seed of the new leaf's
+    /// encryption key, in place of one drawn from the RNG: the private key
+    /// is `DeriveKeyPair(seed)`.
+    #[must_use]
+    pub fn with_encryption_key_seed(mut self, encryption_key_seed: Option<KeySeed>) -> Self {
+        self.encryption_key_seed = encryption_key_seed;
+        self
+    }
 }
 
 impl LeafChange {
@@ -922,6 +1196,11 @@ impl Group {
         if self.state.core.reinit.is_some() {
             return Err(Check::Reinitialized.into());
         }
+        // An Update's new leaf key is private key material the member
+        // would have to keep, which is what forgetting gave up.
+        if self.state.forgotten() {
+            return Err(Error::Forgotten);
+        }
         super::check_cache_room(&self.state)?;
         let context = self.state.context();
         env.registry
@@ -1332,7 +1611,8 @@ impl Group {
     /// [`Error::Tree`] with
     /// [`TreeError::DuplicateSignatureKey`](crate::tree::TreeError::DuplicateSignatureKey)
     /// if a new signature key ([`LeafChange::signature_key`]) is another
-    /// member's, and [`Error::Crypto`] if `rng` fails. Resuming returns
+    /// member's, [`Error::Forgotten`] if the member has forgotten its
+    /// later-epoch keys, and [`Error::Crypto`] if `rng` fails. Resuming returns
     /// [`Error::Signer`] if a signature does not verify with the key its
     /// request names: the new leaf's and the Welcome's GroupInfo's with
     /// the member's key in the new epoch, the commit's with its key in the
@@ -1347,6 +1627,11 @@ impl Group {
         let state = &self.state;
         if state.core.reinit.is_some() {
             return Err(Check::Reinitialized.into());
+        }
+        // A commit reaches the next epoch, which is what forgetting
+        // gave up; refuse here rather than deep in building the path.
+        if state.forgotten() {
+            return Err(Error::Forgotten);
         }
         let ops = env.suite(state.context().cipher_suite)?;
         env.registry.validate_authenticated_data(
@@ -1445,7 +1730,7 @@ impl Group {
             tree: &pending.applied.tree,
             source: EpochSource::Commit(pending.commit_check(ops)),
         })?;
-        let mut private = self.private().clone();
+        let mut private = self.private()?.clone();
         private.prune(&pending.applied.tree);
         let tree = pending.applied.tree.clone();
         pending.frame_commit(
@@ -1701,13 +1986,19 @@ impl Group {
     /// Refuses a staged commit that was not made in this group's current
     /// epoch: [`Check::GroupId`] if it belongs to another group, which may
     /// be at the same epoch number, and [`Check::Epoch`] if the group has
-    /// left the commit's epoch.
+    /// left the commit's epoch. Refuses one of a member that has
+    /// forgotten with [`Error::Forgotten`]: a staged commit carries the
+    /// next epoch whole, so merging it would reach the epoch the member
+    /// gave up the keys for.
     fn check_staged_base(&self, staged: &StagedCommit) -> Result<()> {
         if staged.next.context.group_id != self.state.context().group_id {
             return Err(Check::GroupId.into());
         }
         if staged.base_epoch != self.state.epoch() {
             return Err(Check::Epoch.into());
+        }
+        if self.state.forgotten() {
+            return Err(Error::Forgotten);
         }
         Ok(())
     }
@@ -1762,6 +2053,15 @@ impl Group {
     /// Returns [`Check::KeysUsed`] if, since the commit was made, the
     /// group sent or received a message that consumed a key the commit
     /// used; make the commit again.
+    // The persisted record keeps the commit's path seed and echo key, and
+    // both are load-bearing: do not drop them to save a few bytes. A
+    // Commit's UpdatePath is encrypted to the other members and never to
+    // the committer, so a committer can apply its own Commit only from
+    // secrets it kept, never by decrypting the echo. Replacing them loses
+    // the epoch. `tests/restart.rs::staged_commit_survives_restart` is the
+    // evidence, with three members and both wire formats; MIMID's backend
+    // depends on this to follow its own commits after a reload, so a change
+    // here breaks a downstream consumer and not only a test.
     pub fn prepare_stage(&mut self, staged: &StagedCommit) -> Result<Transaction<'_, ()>> {
         self.check_staged_base(staged)?;
         let record = UnmergedCommit {
@@ -1914,6 +2214,7 @@ impl Resume for PendingCreate {
                 confirmation_tag,
                 policy: self.policy,
                 reinit: None,
+                forgotten: false,
             },
             tree,
             private: Some(PrivateTree::new(LeafIndex(0), self.encryption_key)),
@@ -2281,11 +2582,7 @@ impl PendingCommit {
         // committer that merged it.
         engine::check_path_keys(ops, &self.applied.tree, Some(own), &update_path)?;
         engine::check_merged_tree(env.registry, &tree, &self.applied.extensions)?;
-        let mut private = self
-            .base
-            .private
-            .clone()
-            .expect("a member's state has private keys");
+        let mut private = self.base.private.clone().ok_or(Error::Forgotten)?;
         private.prune(&self.applied.tree);
         private.apply(&tree, own, keys);
         self.frame_commit(

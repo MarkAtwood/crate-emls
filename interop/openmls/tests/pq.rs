@@ -7,7 +7,7 @@
 //! agree on the epoch authenticator and exported secrets after every step.
 //!
 //! OpenMLS 0.10 (`interop/openmls010`, feature `openmls-0-10`) numbers
-//! the suites as draft-ietf-mls-pq-ciphersuites-08 does and derives KEM
+//! the suites as draft-ietf-mls-pq-ciphersuites-09 does and derives KEM
 //! key pairs as draft-ietf-hpke-pq does, so the emls side is emls's
 //! provider unchanged.
 //!
@@ -97,7 +97,7 @@ const PAIRS: &[(Ciphersuite, CipherSuite)] = &[
 ///
 /// OpenMLS 0.9.2 takes HPKE from hpke-rs 0.7, which derives an ML-KEM or
 /// X-Wing key pair from the seed `SHAKE256(ikm)`, where
-/// draft-ietf-hpke-pq, which draft-ietf-mls-pq-ciphersuites-08 cites,
+/// draft-ietf-hpke-pq, which draft-ietf-mls-pq-ciphersuites-09 cites,
 /// derives it as `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", Nsk)`,
 /// as emls and hpke-rs 0.8 do. With the drafts' derivation the two cannot
 /// share a group, so this replaces it with hpke-rs 0.7's to cross-check
@@ -512,10 +512,7 @@ fn env(registry: &Registry) -> Env<'_> {
 
 /// The emls policy: OpenMLS's lifetimes follow its clock.
 fn policy() -> Policy {
-    Policy {
-        lifetime: LifetimePolicy::Skip,
-        ..Policy::default()
-    }
+    Policy::default().with_lifetime(LifetimePolicy::Skip)
 }
 
 /// Runs a group of one emls and one OpenMLS member in `theirs`, created
@@ -536,17 +533,17 @@ fn run(theirs: Ciphersuite, emls_creates: bool) {
         let step = Group::create(
             &env,
             rng,
-            CreateParams {
-                group_id: b"pq".to_vec(),
-                cipher_suite: suite,
+            CreateParams::new(
+                b"pq".to_vec(),
+                suite,
                 credential,
-                signature_key: emls.public.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: FOREVER,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-                policy: policy(),
-            },
+                emls.public.clone(),
+                FOREVER,
+            )
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default())
+            .with_policy(policy()),
         )
         .expect("starts");
         let signer = KeySigner {
@@ -570,10 +567,7 @@ fn run(theirs: Ciphersuite, emls_creates: bool) {
         let (_, welcome) = emls.commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![Proposal::Add(Box::new(kp))],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(kp))]),
         );
         let MlsMessageBodyIn::Welcome(welcome) = to_openmls(&welcome.expect("a Welcome")).extract()
         else {
@@ -599,15 +593,10 @@ fn run(theirs: Ciphersuite, emls_creates: bool) {
         let step = create_key_package(
             &env,
             rng,
-            KeyPackageParams {
-                cipher_suite: suite,
-                credential,
-                signature_key: emls.public.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: FOREVER,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(suite, credential, emls.public.clone(), FOREVER)
+                .with_capabilities(Capabilities::default())
+                .with_leaf_extensions(Extensions::default())
+                .with_extensions(Extensions::default()),
         )
         .expect("starts");
         let signer = KeySigner {
@@ -656,14 +645,7 @@ fn run(theirs: Ciphersuite, emls_creates: bool) {
     };
     agree(&env, &mut emls, &openmls, &group);
 
-    let (commit, _) = emls.commit(
-        &env,
-        rng,
-        CommitOptions {
-            force_path: true,
-            ..CommitOptions::default()
-        },
-    );
+    let (commit, _) = emls.commit(&env, rng, CommitOptions::default().with_force_path(true));
     assert_eq!(openmls.process(&mut group, &commit), None);
     agree(&env, &mut emls, &openmls, &group);
 
@@ -716,7 +698,7 @@ fn openmls_creates_in_pq_suites() {
 }
 
 /// OpenMLS 0.10 numbers the PQ suites with the code points of
-/// draft-ietf-mls-pq-ciphersuites-08, as emls does.
+/// draft-ietf-mls-pq-ciphersuites-09, as emls does.
 #[cfg(feature = "openmls-0-10")]
 #[test]
 fn pq_code_points_agree() {

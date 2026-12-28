@@ -32,6 +32,15 @@ pub enum Check {
         "since a commit was made, the group consumed a key the commit used: it sent or received a message in between, so staging or merging the commit would roll its ratchets back"
     )]
     KeysUsed,
+    /// A commit this member made is staged and not merged, and the
+    /// operation would leave it unfollowable:
+    /// [`Group::forget_later_epochs`](crate::group::Group::forget_later_epochs)
+    /// erases the init secret that merging it needs. Merge the commit or
+    /// let the epoch end first.
+    #[error(
+        "a commit this member made is staged and not merged, and the operation would leave it unfollowable"
+    )]
+    UnmergedCommit,
     /// The message is for an epoch the group has not reached yet. A
     /// message can overtake the commit that starts its epoch; hold it
     /// until that commit is processed (§6).
@@ -476,6 +485,14 @@ pub enum Error {
     /// The operation took no effect.
     #[error("caller-supplied key material refused: {0}")]
     KeyMaterial(KeyMaterialError),
+    /// The operation needs what
+    /// [`Group::forget_later_epochs`](crate::group::Group::forget_later_epochs)
+    /// erased: the current epoch's init secret, or the member's private
+    /// keys. A member that has forgotten can still read the epoch it is
+    /// in and process the commit that removes it, but it cannot reach a
+    /// later epoch, and nothing undoes that. The group is unchanged.
+    #[error("the member has forgotten what it needs to follow the group further")]
+    Forgotten,
 }
 
 /// Why key material the caller supplied was refused.

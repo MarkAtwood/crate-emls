@@ -79,15 +79,10 @@ fn start_key_package(
     create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential,
-            signature_key: public,
-            capabilities,
-            lifetime,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential, public, lifetime)
+            .with_capabilities(capabilities)
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default()),
     )
     .map(|_| Step)
 }
@@ -109,17 +104,11 @@ fn start_group(
     Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"signed".to_vec(),
-            cipher_suite: SUITE,
-            credential,
-            signature_key: public,
-            capabilities,
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: context,
-            policy: Policy::default(),
-        },
+        CreateParams::new(b"signed".to_vec(), SUITE, credential, public, MAX_LIFETIME)
+            .with_capabilities(capabilities)
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(context)
+            .with_policy(Policy::default()),
     )
     .map(|_| Step)
 }
@@ -160,38 +149,18 @@ fn leaves_do_not_list_default_types() {
             rng,
             &gi,
             None,
-            ExternalJoinParams {
-                credential: credential("dave"),
-                signature_key: public,
-                capabilities: caps.clone(),
-                leaf_extensions: Extensions::default(),
-                resync: None,
-                authenticated_data: Vec::new(),
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(credential("dave"), public).with_capabilities(caps.clone()),
             &NoPsks,
         )
         .map(|_| ());
         assert_eq!(joined, Err(DEFAULT_LISTED), "external join {caps:?}");
-        let change = || LeafChange {
-            capabilities: Some(caps.clone()),
-            ..LeafChange::default()
-        };
+        let change = || LeafChange::default().with_capabilities(Some(caps.clone()));
         let committed = alice
             .group
             .commit(
                 &env,
                 rng,
-                CommitOptions {
-                    leaf: Some(change()),
-                    ..CommitOptions::default()
-                },
+                CommitOptions::default().with_leaf(Some(change())),
                 &NoPsks,
             )
             .map(|_| ());
@@ -265,20 +234,18 @@ fn grease_is_not_sent_where_receivers_refuse_unknown_values() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"grease".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: lists_grease,
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions(vec![Extension {
-                extension_type: ExtensionType::EXTERNAL_SENDERS,
-                extension_data: senders.to_bytes().expect("encodes"),
-            }]),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"grease".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(lists_grease)
+        .with_extensions(Extensions(vec![Extension {
+            extension_type: ExtensionType::EXTERNAL_SENDERS,
+            extension_data: senders.to_bytes().expect("encodes"),
+        }])),
     )
     .expect("starts");
     let alice = drive(
@@ -312,10 +279,7 @@ fn grease_is_not_sent_where_receivers_refuse_unknown_values() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![grease_context.clone()],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![grease_context.clone()]),
             &NoPsks,
         )
         .map(|_| ());
@@ -338,18 +302,12 @@ fn grease_is_not_sent_where_receivers_refuse_unknown_values() {
         .map(|_| ());
     assert_eq!(framed, Err(GREASE_SENT), "hub");
 
-    let change = LeafChange {
-        credential: Some(grease_credential()),
-        ..LeafChange::default()
-    };
+    let change = LeafChange::default().with_credential(Some(grease_credential()));
     let committed = alice
         .commit(
             &env,
             rng,
-            CommitOptions {
-                leaf: Some(change),
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_leaf(Some(change)),
             &NoPsks,
         )
         .map(|_| ());
@@ -419,10 +377,7 @@ fn a_sender_checks_the_lifetime_of_key_packages_it_sends() {
         not_before: 0,
         not_after: 0,
     };
-    let skip = Policy {
-        lifetime: LifetimePolicy::Skip,
-        ..Policy::default()
-    };
+    let skip = Policy::default().with_lifetime(LifetimePolicy::Skip);
     // Made at time 0, so the one that has ended since was valid then.
     let made = Env { now: 0, ..env };
     for lifetime in [later, ended] {
@@ -430,15 +385,10 @@ fn a_sender_checks_the_lifetime_of_key_packages_it_sends() {
         let step = create_key_package(
             &made,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: credential("bob"),
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                lifetime,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, credential("bob"), public, lifetime)
+                .with_capabilities(Capabilities::default())
+                .with_leaf_extensions(Extensions::default())
+                .with_extensions(Extensions::default()),
         )
         .expect("starts");
         let bob = drive(
@@ -471,10 +421,7 @@ fn a_sender_checks_the_lifetime_of_key_packages_it_sends() {
                 .commit(
                     &env,
                     rng,
-                    CommitOptions {
-                        proposals: vec![add.clone()],
-                        ..CommitOptions::default()
-                    },
+                    CommitOptions::default().with_proposals(vec![add.clone()]),
                     &NoPsks,
                 )
                 .map(|_| ());
@@ -500,10 +447,7 @@ fn a_sender_checks_the_lifetime_of_key_packages_it_sends() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(carol.key_package))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(carol.key_package))]),
     );
 }
 
@@ -635,10 +579,7 @@ fn grease_is_not_sent_inside_context_extensions() {
             .commit(
                 &env,
                 rng,
-                CommitOptions {
-                    proposals: vec![proposal],
-                    ..CommitOptions::default()
-                },
+                CommitOptions::default().with_proposals(vec![proposal]),
                 &NoPsks,
             )
             .map(|_| ());

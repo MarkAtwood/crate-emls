@@ -53,10 +53,7 @@ const FOREVER: Lifetime = Lifetime {
 /// total leaf lifetime is not bounded (RFC 9420 §7.2), since the peer's
 /// leaves, like [`FOREVER`], never expire.
 fn policy() -> Policy {
-    Policy {
-        max_leaf_lifetime: u64::MAX,
-        ..Policy::default()
-    }
+    Policy::default().with_max_leaf_lifetime(u64::MAX)
 }
 
 /// The emls operations of `suite`.
@@ -337,17 +334,17 @@ impl Emls {
         let step = Group::create(
             env,
             rng,
-            CreateParams {
-                group_id: group_id.to_vec(),
-                cipher_suite: self.suite,
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: FOREVER,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-                policy: policy(),
-            },
+            CreateParams::new(
+                group_id.to_vec(),
+                self.suite,
+                self.credential(),
+                self.public.clone(),
+                FOREVER,
+            )
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default())
+            .with_policy(policy()),
         )
         .expect("group creation starts");
         self.group = Some(
@@ -362,15 +359,10 @@ impl Emls {
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: self.suite,
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: FOREVER,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(self.suite, self.credential(), self.public.clone(), FOREVER)
+                .with_capabilities(Capabilities::default())
+                .with_leaf_extensions(Extensions::default())
+                .with_extensions(Extensions::default()),
         )
         .expect("KeyPackage creation starts");
         let kp = drive(step, env, rng, &self.signer()).expect("emls creates a KeyPackage");
@@ -518,10 +510,7 @@ impl Emls {
             .frame_update(
                 env,
                 rng,
-                LeafChange {
-                    signature_key: Some(new_public.clone()),
-                    ..LeafChange::default()
-                },
+                LeafChange::default().with_signature_key(Some(new_public.clone())),
                 WireFormat::PRIVATE_MESSAGE,
                 vec![],
             )
@@ -549,10 +538,7 @@ impl Emls {
         let (new_sig, new_public) = ops
             .signature_key_pair(rng)
             .expect("the test RNG does not fail");
-        options.leaf = Some(LeafChange {
-            signature_key: Some(new_public.clone()),
-            ..LeafChange::default()
-        });
+        options.leaf = Some(LeafChange::default().with_signature_key(Some(new_public.clone())));
         let old = KeySigner {
             ops,
             key: &self.sig,
@@ -644,10 +630,7 @@ fn emls_creates_mlspp_joins_in(suite: CipherSuite) {
         let (commit, welcome) = alice.commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![key_package(&kp[0])],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![key_package(&kp[0])]),
         );
         if name == "carol" {
             assert_eq!(mlspp.ask_with("handle", "bob", &commit), ["commit", "2"]);
@@ -687,10 +670,7 @@ fn emls_creates_mlspp_joins_in(suite: CipherSuite) {
     let (c, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
     );
     mlspp.ask_with("handle", "bob", &c);
     mlspp.ask_with("handle", "carol", &c);
@@ -699,10 +679,7 @@ fn emls_creates_mlspp_joins_in(suite: CipherSuite) {
     let (c, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(2))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(2))]),
     );
     mlspp.ask_with("handle", "bob", &c);
     assert_eq!(mlspp.ask_with("handle", "carol", &c), ["removed"]);
@@ -739,10 +716,7 @@ fn mlspp_creates_emls_joins_in(suite: CipherSuite) {
     let (c, w) = bob.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![key_package(&carol_kp[0])],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![key_package(&carol_kp[0])]),
     );
     mlspp.ask_with("handle", "alice", &c);
     mlspp.ask_with("join", "carol", &w.expect("an Add yields a Welcome"));
@@ -876,21 +850,18 @@ fn external_joins_both_ways() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: bob.credential(),
-            signature_key: bob.public.clone(),
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: vec![],
-            policy: policy(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(bob.credential(), bob.public.clone())
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(None)
+            .with_authenticated_data(vec![])
+            .with_policy(policy())
+            .with_pending(Vec::new())
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         &NoPsks,
     )
     .expect("the external join starts");
@@ -1060,10 +1031,7 @@ fn emls_rotates_its_signature_key() {
     let (_, welcome) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![key_package(&kp[0])],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![key_package(&kp[0])]),
     );
     mlspp.ask_with("join", "bob", &welcome.expect("an Add yields a Welcome"));
 
@@ -1089,10 +1057,7 @@ fn emls_rotates_its_signature_key() {
     let (commit, welcome) = alice.commit_rotating(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![key_package(&kp[0])],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![key_package(&kp[0])]),
     );
     mlspp.ask_with("handle", "bob", &commit);
     mlspp.ask_with("join", "carol", &welcome.expect("an Add yields a Welcome"));
@@ -1152,10 +1117,7 @@ impl Emls {
             key: &self.sig,
         };
         let group = self.group.as_mut().expect("the member is in a group");
-        let options = CommitOptions {
-            proposals,
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default().with_proposals(proposals);
         let step = group.commit(env, rng, options, store)?;
         let out = drive(step, env, rng, &signer)?;
         let _ = group.stage(&out.staged).expect("emls stages its commit");
@@ -1203,14 +1165,7 @@ fn roster(env: &Env<'_>, rng: &mut TestRng, group_id: &[u8], names: &[&'static s
             Proposal::Add(Box::new(kp.key_package))
         })
         .collect();
-    let _ = creator.commit(
-        env,
-        rng,
-        CommitOptions {
-            proposals,
-            ..CommitOptions::default()
-        },
-    );
+    let _ = creator.commit(env, rng, CommitOptions::default().with_proposals(proposals));
     creator
 }
 
@@ -1241,14 +1196,7 @@ fn parent(env: &Env<'_>, rng: &mut TestRng, group_id: &[u8], others: &[&'static 
         proposals.push(Proposal::Add(Box::new(kp.key_package.clone())));
         members.push((member, kp));
     }
-    let (_, welcome) = alice.commit(
-        env,
-        rng,
-        CommitOptions {
-            proposals,
-            ..CommitOptions::default()
-        },
-    );
+    let (_, welcome) = alice.commit(env, rng, CommitOptions::default().with_proposals(proposals));
     let welcome = hex(&welcome
         .expect("an Add yields a Welcome")
         .to_bytes()
@@ -1417,10 +1365,8 @@ fn reinit(seed: u64, drop_dave: bool) -> Linked {
         cipher_suite: SUITE,
         extensions: Extensions::default(),
     };
-    let reinit_commit = || CommitOptions {
-        proposals: vec![Proposal::ReInit(reinit.clone())],
-        ..CommitOptions::default()
-    };
+    let reinit_commit =
+        || CommitOptions::default().with_proposals(vec![Proposal::ReInit(reinit.clone())]);
     let (c, _) = alice.commit(&env, rng, reinit_commit());
     mlspp.ask_with("handle-reinit", "bob", &c);
     assert!(matches!(

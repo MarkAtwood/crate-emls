@@ -6,6 +6,249 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### Added
+
+- `Group::forget_later_epochs` and `Group::prepare_forget_later_epochs`:
+  a member whose removal is proposed and accepted, but not yet
+  committed, erases what would let it follow the group into any later
+  epoch, so the leave is real at once rather than when another member's
+  commit lands. The current epoch's init secret goes, and its external
+  secret with it, since an external commit brings its own init secret
+  encapsulated to that key (RFC 9420 §8.3); so do the HPKE private keys
+  of the member's leaf, of the parents on its direct path, and of any
+  Update it has proposed. What stays is what finishes this epoch and
+  processes the commit that removes the member: the ratchet tree, the
+  cached proposals and the epoch's message secrets, among them the
+  `membership_key` a PublicMessage commit is checked with (§6.2). The
+  member goes on reading and sending application data and exporting
+  secrets in the epoch it is in, and emls reports the commit that
+  removes it as `Received::Removed` without deriving the next epoch.
+  It cannot be undone, and a group rebuilt from the written parts has
+  forgotten too. Afterwards a commit, a staged or merged commit of the
+  member's own, an Update proposal, and a commit that does not remove
+  the member each return the new `Error::Forgotten`. Forgetting while a
+  commit of the member's is staged and unmerged returns the new
+  `Check::UnmergedCommit`, since merging it would reach the next epoch.
+  `GroupState::forgotten` reports the state. This is the operation
+  MIMID's leave path needs (`forget_later_epochs.rs`).
+- `Driver::forget_later_epochs`, which writes the erasures before the
+  group gives up the keys: a store that fails leaves the member holding
+  them, so the call can be made again.
+- `Received::OwnMessage`: a delivery service that fans a message out to
+  every member sends the sender its own copy too, and the sender now
+  recognizes it. The key that protected the message was consumed when it
+  was sent (RFC 9420 §9.2), so the lookup fails exactly as a replay's
+  does; the sender data tells the two apart. Nothing is decrypted and
+  the group does not change. It carries the epoch the message was sent
+  in, the current one or a retained past one, and the generation its
+  sender data names. Reported only for application data: the echo of a
+  commit the member staged is still followed, and any other own
+  handshake message is still refused. The message is identified by its
+  sender data alone, which every member of the epoch can read and
+  write, so it is not evidence of what the member sent
+  (`own_message.rs`). Another member's replay is still
+  `SecretTreeError::GenerationConsumed`. This is the outcome MIMID's
+  agent and hub need to tell an own echo from a replay.
+- `emls_extensions::ComponentRules` and `Registration::other`: one set
+  of rules for every component the registry does not name one by one,
+  each method taking the component ID it is called for. A `Component`
+  is the rules of one component, registered under its ID; an
+  application whose component logic is a single function of
+  (component, current state, ordered updates) registers it once here
+  instead, and an application that carries components whose IDs it does
+  not know in advance can accept them. Without it, an AppDataUpdate or
+  AppEphemeral for an unnamed component is refused, as before.
+  `validate_epoch` runs per dictionary entry the rules serve, so,
+  unlike a named component's, it does not run for a component the group
+  has no state for.
+
+  These rules are registered for a group, not passed per operation,
+  because a component's new state goes into the next GroupContext,
+  which feeds the key schedule and the confirmation tag: two members
+  that compute different bytes for one AppDataUpdate derive different
+  epoch secrets and the group splits. `component_rules.rs` has the
+  committer and a receiver reach the same epoch through the same
+  registered rules. This is what MIMID needs for its component
+  application, whose production path is a pure function of the
+  component, its current state and the commit's updates.
+- `emls_extensions::register_with` and `ValidationPolicy`: four checks
+  of draft-ietf-mls-extensions-11 that another implementation reads the
+  other way, each relaxed by its own field, with `register` relaxing
+  none. `ignore_required_grease` drops GREASE component IDs from the
+  group's required lists (§5 gives GREASE no exception and §5.2 puts no
+  GREASE in a GroupContext, so emls requires every leaf to list one).
+  `allow_unlisted_safe_aad` accepts a SafeAAD item for a component the
+  group's `safe_aad` does not list (§4.9 does not say an unlisted item
+  is an error; emls refuses it). `skip_leaf_wire_formats` stops
+  requiring a leaf to list the group's `required_wire_formats` (§7.1.2
+  and §7.1.3 define both extensions but spell out no leaf check).
+  `empty_malformed_leaf_lists` reads a leaf's `app_components` or
+  `safe_aad` that does not decode as empty rather than refusing the
+  leaf. Every relaxation only widens what emls accepts, never what it
+  sends, and a group whose members disagree about one is a group where
+  some members accept what the others refuse, so every member should use
+  the same policy (`validation_policy.rs`). These are the four
+  behaviours MIMID reads differently. `register_with` takes a
+  `Registration`, which carries the components, the rules for the rest
+  and the policy, in the style of the core's other params structs.
+- `emls_extensions::GREASE_COMPONENTS`, `is_grease_component` and
+  `grease_component`: the eight component IDs Table 1 reserves for
+  GREASE, 0x0A0A to 0x7A7A, and a draw from them.
+- `SafeAad::framed_for_extensions`, which reads a SafeAAD's items
+  without checking that the group's `safe_aad` lists each one.
+
+- `CreateParams::new`, `KeyPackageParams::new` and
+  `ExternalJoinParams::new`: each takes the fields that have no sensible
+  default and fills the rest in, so a caller names only what it sets.
+  `ExternalJoinParams` needed thirteen fields to express two; it now
+  reads
+
+  ```rust
+  ExternalJoinParams::new(credential, signature_key).with_psks(vec![psk])
+  ```
+
+  `lifetime` is an argument of the two that carry one rather than a
+  defaulted field: it is absolute seconds since the Unix epoch, so no
+  default is right without the caller's clock, and a leaf outliving its
+  keys is what RFC 9420 §7.2's bound exists to prevent. Every field also
+  has a `with_` method, including those `new` takes, so one built for a
+  helper can be adjusted without rebuilding it.
+
+- `RatchetConfig::new`, a `const fn` taking both limits. `Default::default`
+  is not a `const fn`, so this is how a `const` item names a
+  configuration; elsewhere prefer `default()` with the `with_` methods.
+
+### Fixed
+
+- `scripts/check.sh` ended with `--manifest-path must point to a
+  Cargo.toml file` in a clone of the published repository. Its last
+  cargo-deny run names `interop/mimid`, the downstream interop harness,
+  which the published tree leaves out, so the gate failed at its final
+  step for every outside user through 0.3.0. That run is now guarded on
+  the manifest being there.
+
+- `emls_extensions::grease_entry` and `grease_leaf_support` drew a
+  component ID from the MLS registry's fifteen GREASE values, of which
+  only the eight below 0x8A8A are GREASE in the component registry; the
+  rest are Private Use there, so roughly half the draws named a
+  private-use component instead of a GREASE one. They now draw from
+  `GREASE_COMPONENTS`.
+
+### Changed
+
+- **Breaking:** emls is now intentional in what it sends and liberal in
+  what it receives. It was the other way round in four places, each of
+  them a corner draft-ietf-mls-extensions-11 leaves open.
+
+  `ValidationPolicy::default` now turns on all four flags. A GREASE id
+  in a group's required `app_components` or `safe_aad` list no longer
+  refuses a leaf, and a SafeAAD item for a component the group does not
+  list no longer refuses the message. GREASE is defined to be ignored,
+  and refusing a message over one extra AAD item throws away the
+  application payload with it. Both questions are filed as
+  mlswg/mls-extensions#119 and #120.
+
+  `empty_malformed_leaf_lists` and `skip_leaf_wire_formats` now default
+  on as well. A leaf list that does not decode is read as empty, and a
+  leaf that does not list the group's `required_wire_formats` is
+  admitted. Both corners looked settled and are not: §5 settles an
+  absent list, not a malformed one, and §7.1.3 states the requirement
+  without spelling out the leaf check the way §5 does for components.
+  Reading the other two implementations of the draft decided it. mimid
+  reads a malformed list as empty and records the silence as its own
+  choice, and it does not send `supported_wire_formats` at all while
+  still requiring formats in groups it creates, so the strict check
+  refused every one of its leaves. openmls makes neither check: its
+  only `app_components` check covers one component in virtual clients,
+  and its `safe_aad_required_components` is called from tests and
+  nowhere else.
+
+  Each default is one `false` away from the strict reading, and the
+  flips change nothing emls sends.
+
+  `SafeAad::to_authenticated_data` now takes the group's extensions and
+  refuses an item for a component its `safe_aad` does not list; emls
+  would otherwise send the message it used to refuse.
+  `SafeAad::to_authenticated_data_unchecked` is the old behaviour, for
+  sending one on purpose to exercise a peer.
+
+  RFC 9413 argues that liberal receipt causes ossification, and it is
+  about tolerating malformed input. Three of these four inputs are well
+  formed and the draft has not settled what they mean, so there is no
+  reading to ossify against yet, and GREASE exists to prevent
+  ossification. The fourth, a leaf list that does not decode, is
+  malformed, and reading it as empty is the kind of tolerance RFC 9413
+  warns about. It admits nothing: such a leaf supports nothing, so it
+  fails every requirement the group has, and any entry in its
+  dictionary is still unlisted. Refusing it instead would not harden
+  anything either, because mimid reads it as empty and the two would
+  split a group rather than agree on a reading.
+
+- **Breaking:** the configuration and params structs are
+  `#[non_exhaustive]` and gain `with_` methods, one per field, so a
+  later version can add a field without breaking callers. This covers
+  `CommitOptions`, `Policy`, `LeafChange` and `RatchetConfig` in `emls`,
+  `ValidationPolicy` and `Registration` in `emls-extensions`, and the
+  three params structs below. A struct literal is no longer accepted
+  outside the defining crate; build one from `default()` or `new()` and
+  name what you set:
+
+  ```rust
+  // before
+  CommitOptions { proposals: vec![add], ..CommitOptions::default() }
+  // after
+  CommitOptions::default().with_proposals(vec![add])
+  ```
+
+  Fields stay public, so reading them is unchanged, and a value can
+  still be assigned after construction.
+
+  This is the last cheap moment for it. Three of 0.3.0's breaking
+  changes were a params struct gaining a field whose default behaviour
+  was unchanged: `CommitOptions` gained `cached_proposal_mode`,
+  `ExternalJoinParams` gained `proposals`, and the zero-trust run states
+  gained `extensions`. None of them had to break anyone. The ergonomic
+  literal form requires every field public and the struct exhaustive,
+  and such a struct can never gain a field without a breaking change; in
+  0.x that costs a minor bump, but at 1.0 it would cost a major one, so
+  a 1.x series could never add a config option. There is no third
+  option: a private field bans the literal exactly as `#[non_exhaustive]`
+  does.
+
+- **Breaking:** `Group::leaf_private_key` returns
+  `Option<&HpkePrivateKey>` instead of `&HpkePrivateKey`. A member that
+  has called `forget_later_epochs` holds no leaf key, and the accessor
+  would otherwise have to panic. `emls_targeted::open_in_group` returns
+  `Error::Forgotten` for such a member.
+- Part format 8: the `Core` part carries whether the member has
+  forgotten. A part stored in an earlier format reads as a member that
+  has not, which every member stored before this release had not. No
+  migration step is needed; the part is rewritten in the new format the
+  next time it changes.
+
+- Documentation: the post-quantum suites are cited as
+  draft-ietf-mls-pq-ciphersuites-09 rather than -08, and the stability
+  caveat now separates its two halves. The eleven code points are
+  settled — identical in -08 and -09, IANA review “IANA OK - Actions
+  Needed” on 2026-12-23 — while the key derivation is deferred to
+  draft-ietf-hpke-pq-05, which has no shepherd and no ballot and gates
+  both a PQ group’s wire bytes and the date the MLS draft can become
+  an RFC. No code changed.
+- README: the rows for draft-atwood-mls-didwebvh-credential -01 and
+  draft-atwood-mls-zero-trust-services say that those revisions are not
+  on the datatracker and link the repositories that hold them, instead
+  of implying a document a reader could fetch.
+- README: a Versioning section states the policy the three releases so
+  far have followed without writing it down — breaking changes raise
+  the minor version, every published crate moves together,
+  `emls-codec-derive` is pinned `=` to `emls-codec`, and raising the
+  MSRV is breaking, so a patch release never needs a newer toolchain
+  than its minor.
+- README: `emls-didwebvh-verify` is listed as published rather than as
+  a test-support crate, which it stopped being in 0.3.0.
+
 ## [0.3.0] - 2026-12-25
 
 Every crate moves to 0.3.0 together: the release breaks
@@ -506,7 +749,8 @@ audited. What follows is what it contains.
 - Benchmarks against OpenMLS and mls-rs, in time, CPU instructions,
   memory and storage.
 
-[Unreleased]: https://github.com/MarkAtwood/crate-emls/compare/v0.3.0...main
+[Unreleased]: https://github.com/MarkAtwood/crate-emls/compare/v0.4.0...main
+[0.4.0]: https://github.com/MarkAtwood/crate-emls/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/MarkAtwood/crate-emls/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MarkAtwood/crate-emls/compare/2a1307c...v0.2.0
 [0.1.0]: https://github.com/MarkAtwood/crate-emls/commit/2a1307c

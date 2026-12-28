@@ -280,6 +280,7 @@ fn is_listed(capabilities: &Capabilities, ty: ExtensionType) -> bool {
 /// What a new KeyPackage should contain. The signature public key is the
 /// caller's; its private key never enters the core.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct KeyPackageParams {
     /// The cipher suite.
     pub cipher_suite: CipherSuite,
@@ -296,6 +297,102 @@ pub struct KeyPackageParams {
     pub leaf_extensions: Extensions,
     /// KeyPackage extensions.
     pub extensions: Extensions,
+}
+
+impl KeyPackageParams {
+    /// A KeyPackage with the fields that have no sensible default, and
+    /// the defaults for the rest: no capabilities beyond those the
+    /// suite, version and credential type add, and no leaf or
+    /// KeyPackage extensions.
+    ///
+    /// Set the rest with the `with_` methods, which leaves this call to
+    /// supply every field a later version adds:
+    ///
+    /// ```
+    /// # use emls::{key_package::KeyPackageParams, messages::{CipherSuite, Credential, Extensions, Lifetime}};
+    /// # fn f(credential: Credential, signature_key: Vec<u8>) {
+    /// let params = KeyPackageParams::new(
+    ///     CipherSuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_ED25519,
+    ///     credential,
+    ///     signature_key,
+    ///     Lifetime { not_before: 0, not_after: u64::MAX },
+    /// )
+    /// .with_extensions(Extensions::default());
+    /// # let _ = params;
+    /// # }
+    /// ```
+    ///
+    /// `lifetime` is an argument rather than a defaulted field: it is
+    /// absolute seconds since the Unix epoch, so no default can be
+    /// right without the caller's clock, and a KeyPackage that outlives
+    /// its private keys is what RFC 9420 §7.2's bound exists to
+    /// prevent.
+    #[must_use]
+    pub fn new(
+        cipher_suite: CipherSuite,
+        credential: Credential,
+        signature_key: Bytes,
+        lifetime: Lifetime,
+    ) -> Self {
+        Self {
+            cipher_suite,
+            credential,
+            signature_key,
+            lifetime,
+            capabilities: Capabilities::default(),
+            leaf_extensions: Extensions::default(),
+            extensions: Extensions::default(),
+        }
+    }
+
+    /// Sets [`Self::capabilities`], what the client supports.
+    #[must_use]
+    pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Sets [`Self::leaf_extensions`], leaf node extensions.
+    #[must_use]
+    pub fn with_leaf_extensions(mut self, leaf_extensions: Extensions) -> Self {
+        self.leaf_extensions = leaf_extensions;
+        self
+    }
+
+    /// Sets [`Self::extensions`], KeyPackage extensions.
+    #[must_use]
+    pub fn with_extensions(mut self, extensions: Extensions) -> Self {
+        self.extensions = extensions;
+        self
+    }
+
+    /// Sets [`Self::cipher_suite`], the cipher suite.
+    #[must_use]
+    pub fn with_cipher_suite(mut self, cipher_suite: CipherSuite) -> Self {
+        self.cipher_suite = cipher_suite;
+        self
+    }
+
+    /// Sets [`Self::credential`], the client's credential.
+    #[must_use]
+    pub fn with_credential(mut self, credential: Credential) -> Self {
+        self.credential = credential;
+        self
+    }
+
+    /// Sets [`Self::signature_key`], the client's signature public key.
+    #[must_use]
+    pub fn with_signature_key(mut self, signature_key: Bytes) -> Self {
+        self.signature_key = signature_key;
+        self
+    }
+
+    /// Sets [`Self::lifetime`], the leaf's validity period.
+    #[must_use]
+    pub fn with_lifetime(mut self, lifetime: Lifetime) -> Self {
+        self.lifetime = lifetime;
+        self
+    }
 }
 
 /// The private keys of a KeyPackage, for the caller to store until the

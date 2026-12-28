@@ -418,16 +418,11 @@ fn capabilities() -> Capabilities {
 /// [`OUT_OF_ORDER`], and a member cap of [`MAX_MEMBERS`], which the
 /// programs never exceed, so that no honest change is refused for it.
 fn policy() -> Policy {
-    Policy {
-        max_members: Some(MAX_MEMBERS as u32),
-        past_epochs: PAST_EPOCHS,
-        past_epoch_max_age: Some(PAST_EPOCH_AGE),
-        ratchet: RatchetConfig {
-            out_of_order_tolerance: OUT_OF_ORDER,
-            ..RatchetConfig::default()
-        },
-        ..Policy::default()
-    }
+    Policy::default()
+        .with_max_members(Some(MAX_MEMBERS as u32))
+        .with_past_epochs(PAST_EPOCHS)
+        .with_past_epoch_max_age(Some(PAST_EPOCH_AGE))
+        .with_ratchet(RatchetConfig::default().with_out_of_order_tolerance(OUT_OF_ORDER))
 }
 
 /// A basic credential for `name`.
@@ -771,17 +766,17 @@ fn build(size: usize) -> World {
     let step = Group::create(
         &env,
         &mut world.rng,
-        CreateParams {
-            group_id: GROUP_ID.to_vec(),
-            cipher_suite: SUITE,
-            credential: credential(&name),
-            signature_key: public.clone(),
-            capabilities: capabilities(),
-            lifetime: LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: policy(),
-        },
+        CreateParams::new(
+            GROUP_ID.to_vec(),
+            SUITE,
+            credential(&name),
+            public.clone(),
+            LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default())
+        .with_policy(policy()),
     )
     .expect("creation starts");
     let signer = KeySigner {
@@ -809,10 +804,7 @@ fn build(size: usize) -> World {
     let adds = (1..size)
         .map(|_| world.add().expect("the initial group fits"))
         .collect();
-    let options = CommitOptions {
-        proposals: adds,
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_proposals(adds);
     let step = creator
         .group
         .commit(&env, &mut world.rng, options, psks())
@@ -875,15 +867,10 @@ impl World {
         let step = create_key_package(
             &env,
             &mut self.rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: credential(&name),
-                signature_key: public.clone(),
-                capabilities: capabilities(),
-                lifetime: LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, credential(&name), public.clone(), LIFETIME)
+                .with_capabilities(capabilities())
+                .with_leaf_extensions(Extensions::default())
+                .with_extensions(Extensions::default()),
         )
         .expect("KeyPackage starts");
         let key_package = drive(
@@ -979,19 +966,17 @@ impl World {
                 drop_first,
             } => {
                 if let Some(i) = self.pick(who) {
-                    let options = CommitOptions {
-                        proposals: Vec::new(),
-                        include_cached: cached,
-                        force_path: path,
-                        wire_format: if private {
+                    let options = CommitOptions::default()
+                        .with_proposals(Vec::new())
+                        .with_include_cached(cached)
+                        .with_force_path(path)
+                        .with_wire_format(if private {
                             WireFormat::PRIVATE_MESSAGE
                         } else {
                             WireFormat::PUBLIC_MESSAGE
-                        },
-                        ratchet_tree_in_welcome: tree_in_welcome,
-                        welcome_per_joiner: per_joiner,
-                        ..CommitOptions::default()
-                    };
+                        })
+                        .with_ratchet_tree_in_welcome(tree_in_welcome)
+                        .with_welcome_per_joiner(per_joiner);
                     self.commit(i, by_value, options, drop_first);
                 }
             }
@@ -1826,21 +1811,18 @@ impl World {
         } else {
             Vec::new()
         };
-        let params = ExternalJoinParams {
-            credential: credential(&name),
-            signature_key: public.clone(),
-            capabilities: capabilities(),
-            leaf_extensions: Extensions::default(),
-            resync: old,
-            authenticated_data: Vec::new(),
-            policy: policy(),
-            pending,
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        };
+        let params = ExternalJoinParams::new(credential(&name), public.clone())
+            .with_capabilities(capabilities())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(old)
+            .with_authenticated_data(Vec::new())
+            .with_policy(policy())
+            .with_pending(pending)
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new());
         let Ok(step) = Group::join_external(&env, &mut self.rng, &group_info, None, params, psks())
         else {
             return;

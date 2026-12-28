@@ -260,6 +260,34 @@ pub enum Received {
         /// party.
         signature: Bytes,
     },
+    /// The member's own application message, come back to it: a
+    /// delivery service that fans a message out to every member sends
+    /// the sender its own copy too. The key that protected it was
+    /// consumed when it was sent (RFC 9420 §9.2), so the message is not
+    /// decrypted and the group does not change; the sender already has
+    /// what it sent, and nothing is left to deliver.
+    ///
+    /// Reported only for a PrivateMessage carrying application data. The
+    /// echo of a handshake message is not this outcome: a commit the
+    /// member staged is recognized from what staging kept and reported as
+    /// [`Received::Commit`], and any other own handshake message is an
+    /// error, as it was before.
+    ///
+    /// The message is identified by its sender data alone (§6.3.1), which
+    /// is encrypted under a secret every member of the epoch holds, so
+    /// another member could send a message that names this member's leaf.
+    /// Nothing beyond that claim is checked, because without the key the
+    /// content cannot be decrypted or its signature verified. Treat this
+    /// as a message to drop, never as evidence of what the member sent;
+    /// [`Group::application_evidence`] is that.
+    #[non_exhaustive]
+    OwnMessage {
+        /// The epoch it was sent in: the current one, or a retained past
+        /// one for an echo that arrives after a commit.
+        epoch: u64,
+        /// The generation its sender data claims (§9.1).
+        generation: u32,
+    },
     /// A proposal, now cached for a later commit.
     #[non_exhaustive]
     Proposal {
@@ -337,6 +365,24 @@ pub enum Received {
     },
 }
 
+/// What [`Group::open`] found in a message.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it lives briefly on the stack between open and its caller; boxing the content would allocate for every message"
+)]
+enum Opened {
+    /// Authenticated content, with the update that consumes its
+    /// secret-tree key and the reuse guard, if it had either.
+    Content(
+        AuthenticatedContent,
+        Option<crate::secret_tree::SecretTreeUpdate>,
+        Option<Guard>,
+    ),
+    /// The member's own application message, come back to it, at the
+    /// generation its sender data names. Nothing was decrypted.
+    Own { generation: u32 },
+}
+
 /// A group as seen by one member.
 ///
 /// A `Group` is not `Clone`. It holds the member's sending ratchets and
@@ -375,10 +421,12 @@ impl Group {
     }
 
     /// Returns the private key of the member's leaf encryption key, for
-    /// add-ons that encrypt to a member's leaf, such as targeted messages.
+    /// add-ons that encrypt to a member's leaf, such as targeted
+    /// messages. `None` for a member that has called
+    /// [`Self::forget_later_epochs`], which erased it.
     #[must_use]
-    pub fn leaf_private_key(&self) -> &emls_crypto::HpkePrivateKey {
-        self.private().leaf_key()
+    pub fn leaf_private_key(&self) -> Option<&emls_crypto::HpkePrivateKey> {
+        self.state.private.as_ref().map(PrivateTree::leaf_key)
     }
 
     /// Rebuilds a group from stored parts.
@@ -394,7 +442,7 @@ impl Group {
         registry: &Registry,
     ) -> Result<Self> {
         let state = GroupState::from_parts(parts, registry)?;
-        if state.private.is_none() {
+        if state.private.is_none() && !state.forgotten() {
             return Err(Error::CorruptState("no private keys"));
         }
         let current = state
@@ -431,11 +479,13 @@ impl Group {
     }
 
     /// Returns the private tree.
-    fn private(&self) -> &PrivateTree {
-        self.state
-            .private
-            .as_ref()
-            .expect("a member's state has private keys")
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Forgotten`] if the member has forgotten its
+    /// keys, which is the only way a member's state holds none.
+    fn private(&self) -> Result<&PrivateTree> {
+        self.state.private.as_ref().ok_or(Error::Forgotten)
     }
 
     /// Replaces the group's persisted caller choices. The new limits apply
@@ -490,6 +540,66 @@ impl Group {
     /// Returns [`Error::Encode`] if a part key cannot be encoded.
     pub fn prepare_expire_past_epochs(&mut self, env: &Env<'_>) -> Result<Transaction<'_, ()>> {
         self.state.prepare_expire_past_epochs(env.now)
+    }
+
+    /// Erases what would let this member follow the group into any later
+    /// epoch, and returns the parts to write. For a member whose removal
+    /// is proposed and accepted but not yet committed: the leave is then
+    /// real at once, rather than only when another member's commit lands.
+    ///
+    /// The next epoch's `joiner_secret` comes from an init secret and the
+    /// commit's `commit_secret` (RFC 9420 §8), so two things go:
+    ///
+    /// - This epoch's init secret, which every member's commit builds on,
+    ///   with an UpdatePath or without one (only Adds, PSKs or a ReInit,
+    ///   §12.4, whose `commit_secret` is the zero vector). Its external
+    ///   secret goes with it: an external commit brings its own init
+    ///   secret, encapsulated to that key (§8.3).
+    /// - The HPKE private keys of this member's leaf, of the parents on
+    ///   its direct path, and of any Update it has proposed in this
+    ///   epoch. An external commit always carries an UpdatePath, whose
+    ///   path secret is encrypted to those keys (§12.4.2, §12.4.3.2).
+    ///
+    /// What processing the commit that removes this member needs stays:
+    /// the ratchet tree, the cached proposals, and the epoch's message
+    /// secrets, among them the `membership_key` a PublicMessage commit is
+    /// checked with (§6.2). emls reports that commit as
+    /// [`Received::Removed`] without deriving the next epoch, so it
+    /// needs none of what went. This epoch's application messages and
+    /// exported secrets also stay readable: the member already had them.
+    ///
+    /// Afterwards the member can still receive and send application
+    /// messages in this epoch, export secrets, and propose anything but
+    /// an Update. It cannot commit, stage or merge a commit of its own,
+    /// propose an Update, or process a commit that does not remove it;
+    /// each returns [`Error::Forgotten`]. There is no way back, and a
+    /// group reloaded from the written parts has forgotten too
+    /// ([`GroupState::forgotten`]). Call it only once the leave is
+    /// settled.
+    ///
+    /// Calling it again changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Check::UnmergedCommit`] if a commit of this member's is
+    /// staged and not merged, since merging it would reach the next
+    /// epoch, and [`Error::Encode`] if a part cannot be encoded. The
+    /// group is then unchanged.
+    pub fn forget_later_epochs(&mut self) -> Result<Changes> {
+        self.state.forget_later_epochs()
+    }
+
+    /// Returns the transaction that erases the member's later-epoch keys
+    /// as [`Self::forget_later_epochs`] does; the group changes only when
+    /// it is applied, so persisting its changes first keeps the store and
+    /// the group in step. See [`Transaction`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::forget_later_epochs`]; the group is
+    /// then unchanged.
+    pub fn prepare_forget_later_epochs(&mut self) -> Result<Transaction<'_, ()>> {
+        self.state.prepare_forget_later_epochs()
     }
 
     /// Adopts the past epochs of `previous`, the group this member had
@@ -926,6 +1036,7 @@ impl Group {
                 confirmation_tag: group_info.confirmation_tag.clone(),
                 policy: input.policy,
                 reinit: None,
+                forgotten: false,
             },
             tree,
             private: Some(private),
@@ -1094,7 +1205,21 @@ impl Group {
         {
             return Err(self.past_public(env, ops, pm));
         }
-        let (content, st_update, guard) = self.open(env, ops, message)?;
+        let (content, st_update, guard) = match self.open(env, ops, message)? {
+            Opened::Content(content, st_update, guard) => (content, st_update, guard),
+            // Following one's own commit takes a commit, and this is
+            // application data.
+            Opened::Own { .. } if follow.is_some() => {
+                return Err(Check::WrongMessageType.into());
+            }
+            Opened::Own { generation } => {
+                return Transaction::new(
+                    &mut self.state,
+                    Effect::Delta(Delta::default()),
+                    Received::OwnMessage { epoch, generation },
+                );
+            }
+        };
         // A member's key is verified with in its prepared form, which the
         // transaction keeps for the member's next message in the epoch.
         let prepared = match content.content.sender {
@@ -1143,22 +1268,15 @@ impl Group {
     /// a PublicMessage checked against the membership key, or a
     /// PrivateMessage or add-on wire format decrypted with the epoch's
     /// tree, or with the record of a staged commit's consumed handshake
-    /// key. The signature is not verified yet.
+    /// key. The signature is not verified yet. The member's own
+    /// application message come back to it is [`Opened::Own`], which
+    /// decrypts nothing.
     ///
     /// # Errors
     ///
     /// Returns [`Check::WrongMessageType`] for a message that carries no
     /// content, and the errors of unprotecting it.
-    fn open(
-        &self,
-        env: &Env<'_>,
-        ops: &dyn SuiteOps,
-        message: &MlsMessage,
-    ) -> Result<(
-        AuthenticatedContent,
-        Option<crate::secret_tree::SecretTreeUpdate>,
-        Option<Guard>,
-    )> {
+    fn open(&self, env: &Env<'_>, ops: &dyn SuiteOps, message: &MlsMessage) -> Result<Opened> {
         let context = self.state.context();
         // The echo of a commit this member staged, as part format 1
         // recorded it: the message itself and its content.
@@ -1178,10 +1296,10 @@ impl Group {
             None
         };
         Ok(if let Some(content) = recorded {
-            (content, None, None)
+            Opened::Content(content, None, None)
         } else {
             match &message.body {
-                MlsMessageBody::PublicMessage(pm) => (
+                MlsMessageBody::PublicMessage(pm) => Opened::Content(
                     protect::unprotect_public(
                         ops,
                         pm,
@@ -1193,7 +1311,9 @@ impl Group {
                 ),
                 MlsMessageBody::PrivateMessage(_) | MlsMessageBody::Other { .. } => {
                     match self.unprotect(env, ops, &message.body, &self.current().secret_tree) {
-                        Ok((content, update, guard)) => (content, Some(update), guard),
+                        Ok((content, update, guard)) => {
+                            Opened::Content(content, Some(update), guard)
+                        }
                         // The echo of a commit this member staged: staging
                         // consumed its handshake key, which the record keeps.
                         // The key is not in the stored tree, so there is no
@@ -1207,7 +1327,26 @@ impl Group {
                             && let Ok((content, _, _)) =
                                 self.unprotect(env, ops, &message.body, &tree) =>
                         {
-                            (content, None, None)
+                            Opened::Content(content, None, None)
+                        }
+                        // The member's own application message, come back
+                        // to it: its key was consumed when it was sent, so
+                        // the lookup fails exactly as a replay's does. The
+                        // sender data tells the two apart.
+                        Err(
+                            e @ Error::SecretTree(
+                                SecretTreeError::GenerationConsumed(_)
+                                | SecretTreeError::GenerationTooOld(_),
+                            ),
+                        ) => {
+                            let MlsMessageBody::PrivateMessage(pm) = &message.body else {
+                                return Err(e);
+                            };
+                            let secret = self.keys().sender_data_secret.as_bytes();
+                            let Some(generation) = self.own_echo(ops, pm, secret) else {
+                                return Err(e);
+                            };
+                            Opened::Own { generation }
                         }
                         Err(e) => return Err(e),
                     }
@@ -1215,6 +1354,37 @@ impl Group {
                 _ => return Err(Check::WrongMessageType.into()),
             }
         })
+    }
+
+    /// The generation `pm`'s sender data names if it names the member's
+    /// own leaf and `pm` carries application data: the member's own
+    /// message, come back to it. `None` for any other message, and for
+    /// sender data that does not open under `sender_data_secret`, the
+    /// secret of the epoch `pm` was sent in.
+    ///
+    /// The sender data is all that is read, so this says who the message
+    /// claims to be from, not who it is from; see
+    /// [`Received::OwnMessage`].
+    fn own_echo(
+        &self,
+        ops: &dyn SuiteOps,
+        pm: &crate::messages::PrivateMessage,
+        sender_data_secret: &[u8],
+    ) -> Option<u32> {
+        if pm.content_type != crate::messages::ContentType::Application {
+            return None;
+        }
+        let sender_data = protect::open_sender_data(
+            ops,
+            sender_data_secret,
+            &pm.ciphertext,
+            &pm.group_id,
+            pm.epoch,
+            pm.content_type,
+            &pm.encrypted_sender_data,
+        )
+        .ok()?;
+        (sender_data.leaf_index == self.own_leaf()).then_some(sender_data.generation)
     }
 
     /// Returns the transaction that delivers authenticated application
@@ -1437,7 +1607,7 @@ impl Group {
         let Content::Commit(commit) = &content.content.content else {
             return Err(Check::ContentType.into());
         };
-        let mut private = self.private().clone();
+        let mut private = self.private()?.clone();
         private.prune(&pc.applied.tree);
         // An Update proposal of this member's that the commit includes
         // has given the leaf a key only the member's pending update holds.
@@ -1740,7 +1910,7 @@ impl Group {
             .context
             .as_ref()
             .ok_or(Error::CorruptState("a past epoch without its context"))?;
-        let (content, update, guard) = protect::unprotect_private_guarded(
+        let opened = protect::unprotect_private_guarded(
             ops,
             pm,
             context,
@@ -1748,7 +1918,30 @@ impl Group {
             past.keys.sender_data_secret.as_bytes(),
             self.state.policy().ratchet,
             env.registry,
-        )?;
+        );
+        let (content, update, guard) = match opened {
+            Ok(opened) => opened,
+            // The member's own message, come back to it after a commit.
+            Err(
+                e @ Error::SecretTree(
+                    SecretTreeError::GenerationConsumed(_) | SecretTreeError::GenerationTooOld(_),
+                ),
+            ) => {
+                let secret = past.keys.sender_data_secret.as_bytes();
+                let Some(generation) = self.own_echo(ops, pm, secret) else {
+                    return Err(e);
+                };
+                return Transaction::new(
+                    &mut self.state,
+                    Effect::Delta(Delta::default()),
+                    Received::OwnMessage {
+                        epoch: pm.epoch,
+                        generation,
+                    },
+                );
+            }
+            Err(e) => return Err(e),
+        };
         let (Sender::Member(sender), Content::Application(_)) =
             (content.content.sender, &content.content.content)
         else {
@@ -1937,6 +2130,9 @@ pub(crate) fn advance(
             policy: state.policy(),
             reinit: next.reinit,
             context: next.context,
+            // A new epoch is reached only by a member that had not
+            // forgotten, since forgetting erases what reaches one.
+            forgotten: false,
         },
         epoch: EpochState {
             keys,

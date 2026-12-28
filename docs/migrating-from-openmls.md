@@ -8,9 +8,9 @@ behave differently.
 It compares **OpenMLS 0.9.2** (with `openmls_rust_crypto` 0.6.0,
 `openmls_basic_credential` 0.6.0 and `openmls_memory_storage` 0.6.0), the
 release emls’s interoperability tests and benchmarks run against, with
-emls 0.3.0. OpenMLS 0.10 is in release candidates (0.10.0-rc.2 at the
-time of writing) and fixes some of the behaviour differences below;
-others may change. Check them against the release you use.
+emls 0.4.0. OpenMLS 0.10.0 was released on 2026-12-22 and fixes some of
+the behaviour differences below, the post-quantum key derivation among
+them. Check them against the release you use.
 
 ## Before you switch
 
@@ -49,9 +49,9 @@ openmls_basic_credential = "0.6"
 openmls_memory_storage = "0.6"
 
 # emls
-emls = "0.3"
-emls-crypto-rustcrypto = "0.3"
-emls-driver = "0.3" # optional: persistence through your own async store
+emls = "0.4"
+emls-crypto-rustcrypto = "0.4"
+emls-driver = "0.4" # optional: persistence through your own async store
 ```
 
 What changes in your code:
@@ -121,21 +121,10 @@ let step = Group::join_external(
     rng,
     &group_info,
     None,
-    ExternalJoinParams {
-        credential: bob.credential(), // identifiers the group accepts for Bob
-        signature_key: bob.public.clone(),
-        capabilities: Capabilities::default(),
-        leaf_extensions: Extensions::default(),
-        resync: Some(old_leaf), // the commit also removes Bob's old leaf
-        authenticated_data: Vec::new(),
-        policy: Policy::default(),
-        pending: Vec::new(),
-        proposals: Vec::new(),
-        psks: Vec::new(),
-        encryption_key_seed: None,
-        first_path_secret: None,
-        external_init: None,
-    },
+    // `bob.credential()` is the identifier the group accepts for Bob;
+    // the resync makes the commit remove his old leaf as well.
+    ExternalJoinParams::new(bob.credential(), bob.public.clone())
+        .with_resync(Some(old_leaf)),
     &NoPsks,
 )?;
 let joined = drive(step, env, rng, &bob.signer(ops))?;
@@ -148,7 +137,7 @@ bob.persist(&joined.changes);
 The GroupInfo comes from the delivery service or any member; an OpenMLS
 member exports one with `export_group_info`. The interop tests
 (`interop/openmls/tests/interop.rs`, against OpenMLS 0.9.2 and
-0.10.0-rc.2) run this migration: an OpenMLS member rejoins as emls from an
+0.10.0) run this migration: an OpenMLS member rejoins as emls from an
 OpenMLS GroupInfo, its OpenMLS peers follow the commit, its old OpenMLS
 client finds itself removed, and the group goes on with data and commits
 both ways. They also run an emls member’s resync among OpenMLS members, an
@@ -244,15 +233,7 @@ let key_package = bundle.key_package().clone();
 let step = create_key_package(
     env,
     rng,
-    KeyPackageParams {
-        cipher_suite: SUITE,
-        credential: bob.credential(),
-        signature_key: bob.public.clone(),
-        capabilities: Capabilities::default(),
-        lifetime: MAX_LIFETIME,
-        leaf_extensions: Extensions::default(),
-        extensions: Extensions::default(),
-    },
+    KeyPackageParams::new(SUITE, bob.credential(), bob.public.clone(), MAX_LIFETIME),
 )?;
 let new_kp = drive(step, env, rng, &bob.signer(ops))?;
 // `new_kp.key_package` is published. `new_kp.private` holds the init
@@ -276,17 +257,13 @@ let mut group = MlsGroup::new(&provider, &signer, &config, credential_with_key)?
 let step = Group::create(
     env,
     rng,
-    CreateParams {
-        group_id: b"migration".to_vec(),
-        cipher_suite: SUITE,
-        credential: alice.credential(),
-        signature_key: alice.public.clone(),
-        capabilities: Capabilities::default(),
-        lifetime: MAX_LIFETIME,
-        leaf_extensions: Extensions::default(),
-        extensions: Extensions::default(),
-        policy: Policy::default(),
-    },
+    CreateParams::new(
+        b"migration".to_vec(),
+        SUITE,
+        alice.credential(),
+        alice.public.clone(),
+        MAX_LIFETIME,
+    ),
 )?;
 let created = drive(step, env, rng, &alice.signer(ops))?;
 alice.persist(&created.changes);
@@ -317,10 +294,8 @@ never join an epoch that lost a race (RFC 9420 §14, RFC 9750 §5.2.3):
 let step = group.commit(
     env,
     rng,
-    CommitOptions {
-        proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-        ..CommitOptions::default()
-    },
+    CommitOptions::default()
+        .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
     &NoPsks,
 )?;
 let out = drive(step, env, rng, &alice.signer(ops))?;
@@ -536,21 +511,8 @@ let step = Group::join_external(
     rng,
     &group_info,
     None, // the tree, when the GroupInfo does not carry it
-    ExternalJoinParams {
-        credential: carol.credential(),
-        signature_key: carol.public.clone(),
-        capabilities: Capabilities::default(),
-        leaf_extensions: Extensions::default(),
-        resync: None, // or Some(old_leaf) to replace an old membership
-        authenticated_data: Vec::new(),
-        policy: Policy::default(),
-        pending: Vec::new(),
-        proposals: Vec::new(),
-        psks: Vec::new(),
-        encryption_key_seed: None,
-        first_path_secret: None,
-        external_init: None,
-    },
+    // add `resync: Some(old_leaf)` to replace an old membership
+    ExternalJoinParams::new(carol.credential(), carol.public.clone()),
     &NoPsks,
 )?;
 let joined = drive(step, env, rng, &carol.signer(ops))?;
@@ -696,7 +658,7 @@ so.
 | PreSharedKey proposals from external senders | Refused | Accepted | §12.1.8 |
 | A proposal processed in one epoch and stored after the next commit is merged | `store_pending_proposal` keeps it into the new epoch (queued proposals carry no epoch), with a stale sender index | `process` caches a proposal as it accepts it, and the cache is cleared at every epoch change; a late proposal is `Check::PastEpoch` | §12.1 |
 | Many proposals in one epoch | Stored without bound | Bounded by `Policy::max_cached_proposals` | |
-| A PrivateMessage whose sender data names the member itself | Returned as `OwnPrivateMessage`, with its authenticated data, before any AEAD or signature check | Its key was consumed when it was sent, so it is refused (`SecretTreeError::GenerationConsumed`) | §6.3, §9.2 |
+| A PrivateMessage whose sender data names the member itself | Returned as `OwnPrivateMessage`, with its authenticated data, before any AEAD or signature check | Application data: `Received::OwnMessage`, with the epoch and the generation its sender data names, and no change to the group. A handshake message: its key was consumed when it was sent, so it is refused (`SecretTreeError::GenerationConsumed`) unless the member staged it as a commit | §6.3, §9.2 |
 | A commit that removes the receiving member | Staged without its PSK check | Fully checked except the confirmation tag, which a removed member cannot compute | §12.4.2 |
 | AppDataUpdate before GroupContextExtensions in a commit | Refused | Accepted | draft-ietf-mls-extensions-11 |
 | A KeyPackage, Welcome or GroupInfo with a cipher suite value the library does not know | Fails to decode: `Ciphersuite` is a closed enum | Decodes; refused only where the suite is needed (`Error::UnsupportedCipherSuite`) | §13 |
@@ -710,6 +672,7 @@ so.
 | Out-of-order tolerance / maximum forward distance | 5 / 1000 | 5 / 1000 |
 | Past epochs deleted by age | `max_past_epochs` counts only | Off (`Policy::past_epoch_max_age`); `Group::expire_past_epochs` applies it between commits |
 | Past epochs across an external rejoin | Dropped | Dropped, unless the new group adopts them (`Group::adopt_past_epochs`) |
+| Erasing a leaving member's keys before the removal commits | No API; reach into the stored `GroupEpochSecrets` and the encryption key pairs | `Group::forget_later_epochs` erases the current epoch's init and external secrets and every private key, keeping what reads the epoch and processes the removal |
 | Leaf lifetimes | Checked against the system clock | Checked against `Env::now`; `LifetimePolicy::Skip` turns the check off |
 | Maximum total leaf lifetime (RFC 9420 §7.2) | None | 366 days (`Policy::max_leaf_lifetime`), which admits OpenMLS’s 12 weeks and an hour |
 | Proposals checked when framed and received | When committed | When framed, received and committed |
@@ -718,7 +681,7 @@ so.
 
 | Draft | OpenMLS 0.9.2 | emls |
 |---|---|---|
-| draft-ietf-mls-pq-ciphersuites | Provisional code points; ML-KEM and X-Wing key pairs derived from `SHAKE256(ikm)` (hpke-rs 0.7) | -08’s code points (0x0010–0x0017, 0x0020–0x0022) and draft-ietf-hpke-pq’s `LabeledDerive`; the two cannot share a PQ group as specified |
+| draft-ietf-mls-pq-ciphersuites | Provisional code points; ML-KEM and X-Wing key pairs derived from `SHAKE256(ikm)` (hpke-rs 0.7) | -09’s code points (0x0010–0x0017, 0x0020–0x0022) and draft-ietf-hpke-pq’s `LabeledDerive`; the two cannot share a PQ group as specified |
 | draft-ietf-mls-extensions, Safe Application Interface | Base label `"Application"` (before -09) | `"MLS Component"` (-11); safe encryption and signatures differ |
 | draft-ietf-mls-extensions, AppAck | `MessageRange.sender` is a `KeyPackageRef` | A leaf index inside AppEphemeral (-11) |
 | draft-ietf-mls-targeted-messages | -01’s HPKE context (0.10 has -02’s) | -02, and reads -01; also messages of kept past epochs |

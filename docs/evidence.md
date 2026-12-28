@@ -192,7 +192,7 @@ external commit.
 |---|---|---|---|---|
 | mls-rs | 0.58 (RustCrypto) | Suites 2, 3, 7; PSKs, branch, ReInit with a suite change; external proposals both ways; proposals by reference; custom proposals and extensions; encrypted handshakes, padding, out-of-order and late data; a 51-member group with mass removes and tree truncation; concurrent commits; resync; GREASE; X.509 | 29 | 0 |
 | OpenMLS | 0.9.2 | SelfRemove; migrating a member from OpenMLS (resync); the exporter tree; the eight post-quantum suites both implement, with 0.9.2's pre-draft KEM key derivation swapped in on the emls side | 12 | 1 |
-| OpenMLS | 0.10.0-rc.2 | The same tests, with the post-quantum suites as the drafts specify them | 16 | 0 |
+| OpenMLS | 0.10.0 | The same tests, with the post-quantum suites as the drafts specify them | 16 | 0 |
 | Bouncy Castle (Java) | 1.87 | All eleven post-quantum suites, on Bouncy Castle's own primitives; the member check of branch and ReInit joins | 8 | 0 |
 | ts-mls (TypeScript) | 2.0.0 | Proposals by reference both ways; its X-Wing suite | 4 | 0 |
 | MLSpp (C++) | commit `fc724c3` | Suites 4 and 6 (X448, Ed448); commits naming proposals the member never received; the member check of branch and ReInit joins | 11 | 0 |
@@ -370,6 +370,15 @@ the code, tests and documentation were written by AI coding agents
 directed by the maintainer, without an independent human review of every
 line. There is no continuous integration: `scripts/check.sh` and
 `scripts/fuzz.sh` are run by hand.
+
+The post-quantum suites are the one part of emls whose wire format is
+not yet fixed. draft-ietf-mls-pq-ciphersuites is at -09 and its code
+points are settled (IANA review “IANA OK - Actions Needed”,
+2026-12-23), but it defines no key derivation: it defers the KEMs to
+draft-ietf-hpke-pq, at -05 with no shepherd and no ballot, whose seed
+length already changed once. The RFC 9420 suites, 0x0001 to 0x0007, are
+not affected. Checked 2026-12-25; see
+[`docs/threat-model.md`](threat-model.md) §5.7.
 
 [`docs/threat-model.md`](threat-model.md) says what emls defends against
 (network and delivery-service attackers, malicious members, external

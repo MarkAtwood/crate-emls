@@ -83,11 +83,9 @@ fn fixture() -> &'static Fixture {
                 .commit(
                     &env,
                     rng,
-                    CommitOptions {
-                        wire_format,
-                        include_cached: false,
-                        ..CommitOptions::default()
-                    },
+                    CommitOptions::default()
+                        .with_wire_format(wire_format)
+                        .with_include_cached(false),
                     &NoPsks,
                 )
                 .expect("starts");

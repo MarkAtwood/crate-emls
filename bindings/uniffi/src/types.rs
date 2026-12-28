@@ -319,23 +319,22 @@ impl From<Policy> for GroupPolicy {
 
 impl From<GroupPolicy> for Policy {
     fn from(p: GroupPolicy) -> Self {
-        Self {
-            lifetime: if p.enforce_lifetimes {
+        Policy::default()
+            .with_lifetime(if p.enforce_lifetimes {
                 LifetimePolicy::Enforce
             } else {
                 LifetimePolicy::Skip
-            },
-            max_leaf_lifetime: p.max_leaf_lifetime,
-            ratchet: RatchetConfig {
-                out_of_order_tolerance: p.out_of_order_tolerance,
-                maximum_forward_distance: p.maximum_forward_distance,
-            },
-            past_epochs: p.past_epochs,
-            past_epoch_max_age: p.past_epoch_max_age,
-            new_member_proposals: p.new_member_proposals,
-            max_cached_proposals: p.max_cached_proposals,
-            max_members: p.max_members,
-        }
+            })
+            .with_max_leaf_lifetime(p.max_leaf_lifetime)
+            .with_ratchet(RatchetConfig::new(
+                p.out_of_order_tolerance,
+                p.maximum_forward_distance,
+            ))
+            .with_past_epochs(p.past_epochs)
+            .with_past_epoch_max_age(p.past_epoch_max_age)
+            .with_new_member_proposals(p.new_member_proposals)
+            .with_max_cached_proposals(p.max_cached_proposals)
+            .with_max_members(p.max_members)
     }
 }
 

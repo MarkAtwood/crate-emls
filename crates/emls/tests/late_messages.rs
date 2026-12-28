@@ -192,13 +192,10 @@ fn late_message_is_verified_against_its_epoch() {
         &env,
         rng,
         &mut bob,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Remove(LeafIndex(0)),
-                Proposal::Add(Box::new(dave.key_package)),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Remove(LeafIndex(0)),
+            Proposal::Add(Box::new(dave.key_package)),
+        ]),
     );
     deliver(&env, &mut carol, &m);
     assert_eq!(
@@ -233,13 +230,10 @@ fn late_message_is_verified_against_its_epoch_two_epochs_on() {
         &env,
         rng,
         &mut bob,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Remove(LeafIndex(0)),
-                Proposal::Add(Box::new(dave.key_package)),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Remove(LeafIndex(0)),
+            Proposal::Add(Box::new(dave.key_package)),
+        ]),
     );
     deliver(&env, &mut carol, &m);
     next_epoch(&env, rng, &mut bob, &mut [&mut carol]);
@@ -284,10 +278,7 @@ fn an_ended_epoch_keeps_only_changed_signature_keys() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(proposals),
     );
     deliver(&env, &mut bob, &m);
     assert_eq!(alice.group.state().tree().leaves().count(), 11);

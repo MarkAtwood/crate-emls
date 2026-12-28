@@ -277,10 +277,7 @@ fn a_commit_path_replaces_or_erases_outdated_private_keys() {
         &env,
         rng,
         &mut carol,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(0))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(0))]),
     );
     let changes = receive(&env, &mut bob, &message);
     assert!(changes.erase.contains(&PartKey::PrivatePath(NodeIndex(1))));

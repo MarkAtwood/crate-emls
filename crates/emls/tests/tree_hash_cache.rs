@@ -122,21 +122,18 @@ fn join_external(
         rng,
         gi,
         None,
-        ExternalJoinParams {
-            credential: credential(name),
-            signature_key,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync,
-            authenticated_data: vec![],
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential(name), signature_key)
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(resync)
+            .with_authenticated_data(vec![])
+            .with_policy(Policy::default())
+            .with_pending(Vec::new())
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         &NoPsks,
     )
     .expect("the join starts");
@@ -187,10 +184,7 @@ fn cached_tree_hashes_follow_every_change() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: adds,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(adds),
     );
     deliver_all(&env, &mut [&mut bob, &mut carol], &m);
     let mut dave = join(
@@ -242,10 +236,8 @@ fn cached_tree_hashes_follow_every_change() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: (9..13).map(|l| Proposal::Remove(LeafIndex(l))).collect(),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals((9..13).map(|l| Proposal::Remove(LeafIndex(l))).collect()),
     );
     deliver_all(&env, &mut [&mut bob, &mut carol, &mut dave], &m);
     assert_eq!(alice.group.state().tree().size().leaves(), 16);
@@ -257,10 +249,7 @@ fn cached_tree_hashes_follow_every_change() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(kp.key_package))]),
     );
     deliver_all(&env, &mut [&mut bob, &mut carol, &mut dave], &m);
     assert!(alice.group.state().tree().leaf(LeafIndex(9)).is_some());
@@ -272,10 +261,8 @@ fn cached_tree_hashes_follow_every_change() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: (8..10).map(|l| Proposal::Remove(LeafIndex(l))).collect(),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals((8..10).map(|l| Proposal::Remove(LeafIndex(l))).collect()),
     );
     deliver_all(&env, &mut [&mut bob, &mut carol, &mut dave], &m);
     assert_eq!(alice.group.state().tree().size().leaves(), 8);

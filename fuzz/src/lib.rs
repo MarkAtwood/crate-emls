@@ -323,17 +323,17 @@ fn key_package(
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: Credential::Basic {
+        KeyPackageParams::new(
+            SUITE,
+            Credential::Basic {
                 identity: name.as_bytes().to_vec(),
             },
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default()),
     )
     .expect("starts");
     let kp = drive(
@@ -362,19 +362,19 @@ fn build() -> Fixture {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"fuzz".to_vec(),
-            cipher_suite: SUITE,
-            credential: Credential::Basic {
+        CreateParams::new(
+            b"fuzz".to_vec(),
+            SUITE,
+            Credential::Basic {
                 identity: b"alice".to_vec(),
             },
-            signature_key: alice_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+            alice_pub,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default())
+        .with_policy(Policy::default()),
     )
     .expect("starts");
     let alice_signer = KeySigner {
@@ -386,13 +386,10 @@ fn build() -> Fixture {
         .group;
     let (bob_kp, bob_sig) = key_package(&env, rng, "bob");
     let (carol_kp, _) = key_package(&env, rng, "carol");
-    let options = CommitOptions {
-        proposals: vec![
-            Proposal::Add(Box::new(bob_kp.key_package.clone())),
-            Proposal::Add(Box::new(carol_kp.key_package.clone())),
-        ],
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_proposals(vec![
+        Proposal::Add(Box::new(bob_kp.key_package.clone())),
+        Proposal::Add(Box::new(carol_kp.key_package.clone())),
+    ]);
     let out = drive(
         alice.commit(&env, rng, options, &NoPsks).expect("starts"),
         &env,
@@ -463,11 +460,9 @@ fn build() -> Fixture {
                 .expect("sends")
                 .message,
         );
-        let options = CommitOptions {
-            wire_format,
-            include_cached: false,
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default()
+            .with_wire_format(wire_format)
+            .with_include_cached(false);
         let commit = drive(
             bob.commit(&env, rng, options, &NoPsks).expect("starts"),
             &env,

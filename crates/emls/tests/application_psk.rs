@@ -94,10 +94,7 @@ fn members_holding_the_psk_follow_the_commit() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![Proposal::Psk(psk_id())],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![Proposal::Psk(psk_id())]),
             &holder,
         )
         .expect("Alice holds the PSK");
@@ -154,10 +151,10 @@ fn a_removed_member_checks_the_psks() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![Proposal::Remove(LeafIndex(2)), Proposal::Psk(psk_id())],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![
+                Proposal::Remove(LeafIndex(2)),
+                Proposal::Psk(psk_id()),
+            ]),
             &holder,
         )
         .expect("Alice holds the PSK");
@@ -239,10 +236,7 @@ fn psk_ids_get_fresh_nonces_of_the_suites_length() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![Proposal::Psk(id)],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![Proposal::Psk(id)]),
             &holder,
         )
         .expect("Alice holds the PSK");

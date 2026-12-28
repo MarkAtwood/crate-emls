@@ -690,10 +690,8 @@ impl Group {
     ) -> Result<SentProposal, EmlsError> {
         let env = self.env(now);
         let mut group = lock(&self.inner);
-        let leaf = LeafChange {
-            signature_key: rotation.as_ref().map(|(key, _)| key.clone()),
-            ..LeafChange::default()
-        };
+        let leaf =
+            LeafChange::default().with_signature_key(rotation.as_ref().map(|(key, _)| key.clone()));
         let step = group.frame_update(&env, &mut OsRandom, leaf, wire_format.into(), Vec::new())?;
         let rotation = rotation.as_ref().map(|(key, new)| (key.as_slice(), *new));
         let unsigned = drive_rotating(step, &env, signer, rotation)?;
@@ -729,24 +727,20 @@ impl Group {
                 .iter()
                 .map(|&leaf| Proposal::Remove(LeafIndex(leaf))),
         );
-        let core_options = CoreCommitOptions {
-            proposals,
-            include_cached: options.include_cached,
-            cached_proposal_mode: Default::default(),
-            force_path: options.force_path,
-            wire_format: options.wire_format.into(),
-            ratchet_tree_in_welcome: options.ratchet_tree_in_welcome,
-            welcome_per_joiner: options.welcome_per_joiner,
-            authenticated_data: options.authenticated_data,
-            padding: core_padding(options.padding)?,
-            leaf: rotation.as_ref().map(|(key, _)| LeafChange {
-                signature_key: Some(key.clone()),
-                ..LeafChange::default()
-            }),
-            first_path_secret: None,
-            reuse_guard: None,
-            group_info_extensions: emls::messages::Extensions::default(),
-        };
+        let core_options = CoreCommitOptions::default()
+            .with_proposals(proposals)
+            .with_include_cached(options.include_cached)
+            .with_force_path(options.force_path)
+            .with_wire_format(options.wire_format.into())
+            .with_ratchet_tree_in_welcome(options.ratchet_tree_in_welcome)
+            .with_welcome_per_joiner(options.welcome_per_joiner)
+            .with_authenticated_data(options.authenticated_data)
+            .with_padding(core_padding(options.padding)?)
+            .with_leaf(
+                rotation
+                    .as_ref()
+                    .map(|(key, _)| LeafChange::default().with_signature_key(Some(key.clone()))),
+            );
         let mut group = lock(&self.inner);
         let step = group.commit(&env, &mut OsRandom, core_options, &NoPsks)?;
         let out = drive_rotating(

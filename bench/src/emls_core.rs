@@ -77,14 +77,12 @@ pub fn env() -> Env<'static> {
 /// an UpdatePath, a PrivateMessage, the ratchet tree in the Welcome.
 #[must_use]
 pub fn commit_options(proposals: Vec<Proposal>) -> CommitOptions {
-    CommitOptions {
-        proposals,
-        include_cached: false,
-        force_path: true,
-        wire_format: WireFormat::PRIVATE_MESSAGE,
-        ratchet_tree_in_welcome: true,
-        ..CommitOptions::default()
-    }
+    CommitOptions::default()
+        .with_proposals(proposals)
+        .with_include_cached(false)
+        .with_force_path(true)
+        .with_wire_format(WireFormat::PRIVATE_MESSAGE)
+        .with_ratchet_tree_in_welcome(true)
 }
 
 /// Wraps a message body as an MLSMessage.
@@ -158,17 +156,17 @@ impl Identity {
     /// The parameters to create a group as this identity.
     #[must_use]
     pub fn create_params(&self) -> CreateParams {
-        CreateParams {
-            group_id: GROUP_ID.to_vec(),
-            cipher_suite: SUITE,
-            credential: self.credential(),
-            signature_key: self.public.clone(),
-            capabilities: Capabilities::default(),
-            lifetime: LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: policy(),
-        }
+        CreateParams::new(
+            GROUP_ID.to_vec(),
+            SUITE,
+            self.credential(),
+            self.public.clone(),
+            LIFETIME,
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default())
+        .with_policy(policy())
     }
 
     /// A KeyPackage for this identity.
@@ -180,15 +178,10 @@ impl Identity {
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, self.credential(), self.public.clone(), LIFETIME)
+                .with_capabilities(Capabilities::default())
+                .with_leaf_extensions(Extensions::default())
+                .with_extensions(Extensions::default()),
         )
         .expect("starts");
         drive(step, env, rng, &self.signer()).expect("creates a KeyPackage")

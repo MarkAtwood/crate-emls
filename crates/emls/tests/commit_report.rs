@@ -74,11 +74,9 @@ fn a_commit_reports_its_committer_data_and_proposals() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![add.clone()],
-                authenticated_data: b"why".to_vec(),
-                ..CommitOptions::default()
-            },
+            CommitOptions::default()
+                .with_proposals(vec![add.clone()])
+                .with_authenticated_data(b"why".to_vec()),
             &NoPsks,
         )
         .expect("commit starts");
@@ -165,21 +163,18 @@ fn join_external(
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: credential(name),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync,
-            authenticated_data: b"hi".to_vec(),
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential(name), public)
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(resync)
+            .with_authenticated_data(b"hi".to_vec())
+            .with_policy(Policy::default())
+            .with_pending(Vec::new())
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         &NoPsks,
     )
     .expect("the join starts");
@@ -298,10 +293,7 @@ fn a_remove_by_value_names_the_committer_as_remover() {
         &env,
         rng,
         &mut bob,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(0))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(0))]),
     );
     let Received::Removed {
         remover: got_remover,

@@ -147,6 +147,7 @@ pub(crate) fn observe(
             confirmation_tag: group_info.confirmation_tag.clone(),
             policy,
             reinit: None,
+            forgotten: false,
         },
         tree,
         private: None,
@@ -241,6 +242,7 @@ fn external_pub(group_info: &GroupInfo) -> Result<Bytes> {
 ///
 /// Not `Clone`: it may carry key material for one commit only.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ExternalJoinParams {
     /// The joiner's credential.
     pub credential: Credential,
@@ -298,6 +300,156 @@ pub struct ExternalJoinParams {
     /// The external init, made beforehand with [`ExternalInit::new`] for
     /// the same GroupInfo, in place of one made here.
     pub external_init: Option<ExternalInit>,
+}
+
+impl ExternalJoinParams {
+    /// A join with the joiner's credential and signature key, and the
+    /// defaults for the rest: no capabilities beyond those the suite,
+    /// version and credential type add, no leaf extensions, a fresh
+    /// join rather than a resynchronization, no authenticated data,
+    /// [`Policy::default`], no proposals by reference or by value, no
+    /// PSKs, and every secret drawn from the RNG.
+    ///
+    /// Set the rest with the `with_` methods, which leaves this call to
+    /// supply every field a later version adds:
+    ///
+    /// ```
+    /// # use emls::group::ExternalJoinParams;
+    /// # use emls::messages::{Credential, PreSharedKeyId};
+    /// # fn f(credential: Credential, signature_key: Vec<u8>, psk: PreSharedKeyId) {
+    /// let params = ExternalJoinParams::new(credential, signature_key)
+    ///     .with_psks(vec![psk]);
+    /// # let _ = params;
+    /// # }
+    /// ```
+    ///
+    /// Every field this leaves at its default is one an external join
+    /// does not need: the two arguments are what no default can supply.
+    #[must_use]
+    pub fn new(credential: Credential, signature_key: Vec<u8>) -> Self {
+        Self {
+            credential,
+            signature_key,
+            capabilities: Capabilities::default(),
+            leaf_extensions: Extensions::default(),
+            resync: None,
+            authenticated_data: Vec::new(),
+            policy: Policy::default(),
+            pending: Vec::new(),
+            proposals: Vec::new(),
+            psks: Vec::new(),
+            encryption_key_seed: None,
+            first_path_secret: None,
+            external_init: None,
+        }
+    }
+
+    /// Sets [`Self::capabilities`], the joiner's capabilities; the suite,
+    /// version and credential type are added if missing.
+    #[must_use]
+    pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Sets [`Self::leaf_extensions`], the joiner's leaf extensions.
+    #[must_use]
+    pub fn with_leaf_extensions(mut self, leaf_extensions: Extensions) -> Self {
+        self.leaf_extensions = leaf_extensions;
+        self
+    }
+
+    /// Sets [`Self::resync`], the joiner's old leaf, to remove when
+    /// resynchronizing.
+    #[must_use]
+    pub fn with_resync(mut self, resync: Option<LeafIndex>) -> Self {
+        self.resync = resync;
+        self
+    }
+
+    /// Sets [`Self::authenticated_data`], authenticated data for the
+    /// commit.
+    #[must_use]
+    pub fn with_authenticated_data(mut self, authenticated_data: Vec<u8>) -> Self {
+        self.authenticated_data = authenticated_data;
+        self
+    }
+
+    /// Sets [`Self::policy`], the caller's persisted choices for the group.
+    #[must_use]
+    pub fn with_policy(mut self, policy: Policy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Sets [`Self::pending`], proposals of the group's current epoch to
+    /// include by reference, as PublicMessages: those whose handlers admit
+    /// them in external commits by reference, such as the SelfRemoves a
+    /// delivery service attaches to the GroupInfo (draft-ietf-mls-
+    /// extensions §6.3).
+    #[must_use]
+    pub fn with_pending(mut self, pending: Vec<MlsMessage>) -> Self {
+        self.pending = pending;
+        self
+    }
+
+    /// Sets [`Self::proposals`], proposals to include by value, in this
+    /// order, after the ExternalInit, the resynchronizing Remove and the
+    /// PSKs, and before the proposals named by reference.
+    #[must_use]
+    pub fn with_proposals(mut self, proposals: Vec<Proposal>) -> Self {
+        self.proposals = proposals;
+        self
+    }
+
+    /// Sets [`Self::psks`], PSKs to inject into the new epoch, as
+    /// PreSharedKey proposals by value (§12.4.3.2 lets an external commit
+    /// carry them), each looked up in the `psks` store passed to
+    /// [`Group::join_external`].
+    #[must_use]
+    pub fn with_psks(mut self, psks: Vec<PreSharedKeyId>) -> Self {
+        self.psks = psks;
+        self
+    }
+
+    /// Sets [`Self::encryption_key_seed`], the seed of the new leaf's
+    /// encryption key, in place of one drawn from the RNG.
+    #[must_use]
+    pub fn with_encryption_key_seed(mut self, encryption_key_seed: Option<KeySeed>) -> Self {
+        self.encryption_key_seed = encryption_key_seed;
+        self
+    }
+
+    /// Sets [`Self::first_path_secret`], the first path secret of the
+    /// commit's UpdatePath, in place of one drawn from the RNG.
+    #[must_use]
+    pub fn with_first_path_secret(mut self, first_path_secret: Option<FirstPathSecret>) -> Self {
+        self.first_path_secret = first_path_secret;
+        self
+    }
+
+    /// Sets [`Self::external_init`], the external init, made beforehand
+    /// with [`ExternalInit::new`] for the same GroupInfo, in place of one
+    /// made here.
+    #[must_use]
+    pub fn with_external_init(mut self, external_init: Option<ExternalInit>) -> Self {
+        self.external_init = external_init;
+        self
+    }
+
+    /// Sets [`Self::credential`], the joiner's credential.
+    #[must_use]
+    pub fn with_credential(mut self, credential: Credential) -> Self {
+        self.credential = credential;
+        self
+    }
+
+    /// Sets [`Self::signature_key`], the joiner's signature public key.
+    #[must_use]
+    pub fn with_signature_key(mut self, signature_key: Vec<u8>) -> Self {
+        self.signature_key = signature_key;
+        self
+    }
 }
 
 /// Checks a pending proposal an external joiner is to include by

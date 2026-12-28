@@ -63,10 +63,7 @@ fn run(file: &str) -> usize {
                 key_package: &kp,
                 private: &private,
                 ratchet_tree: tree.as_ref(),
-                policy: Policy {
-                    lifetime: LifetimePolicy::Skip,
-                    ..Policy::default()
-                },
+                policy: Policy::default().with_lifetime(LifetimePolicy::Skip),
             },
             &psks,
         )

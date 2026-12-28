@@ -11,9 +11,8 @@ use alloc::collections::BTreeMap;
 use common::{MAX_LIFETIME, Member, SUITE, commit, credential, ops};
 use emls::group::{CommitOptions, CreateParams, Group};
 use emls::key_package::{KeyPackageParams, NewKeyPackage, create_key_package};
-use emls::messages::{Capabilities, Credential, CredentialType, Extensions, Proposal};
+use emls::messages::{Capabilities, Credential, CredentialType, Proposal};
 use emls::registry::Registry;
-use emls::state::Policy;
 use emls::step::{KeySigner, drive};
 use emls::tree::TreeError;
 use emls::{Env, Error};
@@ -50,17 +49,14 @@ fn alice(env: &Env<'_>, rng: &mut TestRng, types: &[CredentialType]) -> Member {
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"credential types".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: supporting(types),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"credential types".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(supporting(types)),
     )
     .expect("creation starts");
     let created = drive(
@@ -89,18 +85,16 @@ fn bob(env: &Env<'_>, rng: &mut TestRng, types: &[CredentialType]) -> NewKeyPack
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: Credential::Other {
+        KeyPackageParams::new(
+            SUITE,
+            Credential::Other {
                 credential_type: BADGE,
                 body: b"bob".to_vec().to_bytes().expect("a short name encodes"),
             },
-            signature_key: public,
-            capabilities: supporting(types),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(supporting(types)),
     )
     .expect("KeyPackage starts");
     drive(
@@ -125,10 +119,8 @@ fn add(
     let step = alice.group.commit(
         env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(kp.key_package.clone()))]),
         &emls::group::NoPsks,
     )?;
     drive(
@@ -178,10 +170,7 @@ fn every_leaf_supports_every_credential_type_in_use() {
         &env,
         rng,
         &mut both_alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(kp.key_package))]),
     );
     assert_eq!(both_alice.group.state().tree().leaves().count(), 2);
 
@@ -199,13 +188,9 @@ fn every_leaf_supports_every_credential_type_in_use() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                leaf: Some(emls::group::LeafChange {
-                    capabilities: Some(basic_only),
-                    ..emls::group::LeafChange::default()
-                }),
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_leaf(Some(
+                emls::group::LeafChange::default().with_capabilities(Some(basic_only)),
+            )),
             &emls::group::NoPsks,
         )
         .expect("the commit starts");

@@ -403,11 +403,9 @@ fn welcomes_per_joiner_and_trees_out_of_band() {
     let (commit, welcome) = bob.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![mls_rs_add(&dave)],
-            ratchet_tree_in_welcome: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![mls_rs_add(&dave)])
+            .with_ratchet_tree_in_welcome(false),
     );
     mls_rs_receive(&mut alice_group, &commit);
     carol.process(&env, &commit);
@@ -425,11 +423,9 @@ fn welcomes_per_joiner_and_trees_out_of_band() {
     let out = carol.commit_pending(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![mls_rs_add(&erin), mls_rs_add(&frank)],
-            welcome_per_joiner: true,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![mls_rs_add(&erin), mls_rs_add(&frank)])
+            .with_welcome_per_joiner(true),
         None,
     );
     let _ = carol.group().merge(out.staged).expect("merges");

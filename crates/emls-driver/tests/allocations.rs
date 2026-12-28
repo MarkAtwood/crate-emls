@@ -17,10 +17,7 @@ use core::task::{Context, Poll, Waker};
 use emls::Env;
 use emls::group::{CommitOptions, CreateParams, Group, JoinInput, NoPsks};
 use emls::key_package::{KeyPackageParams, create_key_package};
-use emls::messages::{
-    Capabilities, CipherSuite, Credential, Extensions, Lifetime, MlsMessage, MlsMessageBody,
-    Proposal,
-};
+use emls::messages::{CipherSuite, Credential, Lifetime, MlsMessage, MlsMessageBody, Proposal};
 use emls::registry::Registry;
 use emls::state::{Changes, PartKey, Policy};
 use emls::step::{KeySigner, drive};
@@ -151,17 +148,13 @@ fn costs(members: usize) -> Costs {
     let mut alice = now(alice_store.create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"sized".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential(0),
-            signature_key: alice_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"sized".to_vec(),
+            SUITE,
+            credential(0),
+            alice_pub,
+            MAX_LIFETIME,
+        ),
         &alice_signer,
     ))
     .expect("creates");
@@ -172,15 +165,7 @@ fn costs(members: usize) -> Costs {
         let step = create_key_package(
             &env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: credential(i),
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                lifetime: MAX_LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, credential(i), public, MAX_LIFETIME),
         )
         .expect("starts");
         let signer = KeySigner {
@@ -193,13 +178,12 @@ fn costs(members: usize) -> Costs {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: key_packages
+        CommitOptions::default().with_proposals(
+            key_packages
                 .iter()
                 .map(|kp| Proposal::Add(Box::new(kp.key_package.clone())))
                 .collect(),
-            ..CommitOptions::default()
-        },
+        ),
         &NoPsks,
         &alice_signer,
     ))

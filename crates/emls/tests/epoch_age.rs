@@ -33,11 +33,11 @@ fn at(registry: &Registry, now: u64) -> Env<'_> {
 fn bound_age(registry: &Registry, member: &mut Member, max_age: Option<u64>) {
     let changes = member
         .group
-        .set_policy(Policy {
-            past_epochs: 5,
-            past_epoch_max_age: max_age,
-            ..Policy::default()
-        })
+        .set_policy(
+            Policy::default()
+                .with_past_epochs(5)
+                .with_past_epoch_max_age(max_age),
+        )
         .expect("encodes");
     member.persist(&changes, registry);
 }

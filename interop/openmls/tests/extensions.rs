@@ -217,20 +217,20 @@ fn self_removes_are_committed_both_ways() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: Credential::Basic {
+        KeyPackageParams::new(
+            SUITE,
+            Credential::Basic {
                 identity: b"bob".to_vec(),
             },
-            signature_key: public,
-            capabilities: Capabilities {
-                proposals: vec![SELF_REMOVE],
-                ..Capabilities::default()
-            },
-            lifetime: FOREVER,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+            public,
+            FOREVER,
+        )
+        .with_capabilities(Capabilities {
+            proposals: vec![SELF_REMOVE],
+            ..Capabilities::default()
+        })
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default()),
     )
     .expect("starts");
     let bob_kp = drive(
@@ -270,10 +270,7 @@ fn self_removes_are_committed_both_ways() {
     let MlsMessageBody::Welcome(w) = &welcome.body else {
         panic!("a Welcome")
     };
-    let policy = Policy {
-        lifetime: LifetimePolicy::Skip,
-        ..Policy::default()
-    };
+    let policy = Policy::default().with_lifetime(LifetimePolicy::Skip);
     let group = Group::join(
         &env,
         w,
@@ -327,10 +324,7 @@ fn self_removes_are_committed_both_ways() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                include_cached: true,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_include_cached(true),
             &NoPsks,
         )
         .expect("commit starts");
@@ -428,17 +422,17 @@ fn safe_exports_agree() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: Credential::Basic {
+        KeyPackageParams::new(
+            SUITE,
+            Credential::Basic {
                 identity: b"bob".to_vec(),
             },
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: FOREVER,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+            public,
+            FOREVER,
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default()),
     )
     .expect("starts");
     let bob_kp = drive(
@@ -480,10 +474,7 @@ fn safe_exports_agree() {
             key_package: &bob_kp.key_package,
             private: &bob_kp.private,
             ratchet_tree: None,
-            policy: Policy {
-                lifetime: LifetimePolicy::Skip,
-                ..Policy::default()
-            },
+            policy: Policy::default().with_lifetime(LifetimePolicy::Skip),
         },
         &NoPsks,
     )

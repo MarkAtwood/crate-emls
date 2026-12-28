@@ -34,7 +34,9 @@
 //! the message held. Delivered again, the message fails with
 //! [`SecretTreeError::GenerationConsumed`](emls::secret_tree::SecretTreeError::GenerationConsumed),
 //! since its key is erased; so a crash, or a dropped future, between the
-//! write and the caller's own record would lose it. [`Store::write`]
+//! write and the caller's own record would lose it. A member's own
+//! message come back to it fails the same lookup and is reported as
+//! [`Received::OwnMessage`], which delivers nothing and changes nothing. [`Store::write`]
 //! therefore receives the operation's output as an [`Event`]: a store
 //! that keeps the message's content ([`Event::Processed`]) in the same
 //! transaction as the changes delivers every message exactly once. The
@@ -202,8 +204,9 @@ pub enum Event<'a> {
     /// [`Driver::safe_export`] took a component's secret, which this
     /// write erases from the group, so it cannot be taken again.
     Exported(&'a Secret),
-    /// [`Driver::expire_past_epochs`], [`Driver::set_policy`] or
-    /// [`Driver::adopt_past_epochs`] changed the group's own records;
+    /// [`Driver::expire_past_epochs`], [`Driver::set_policy`],
+    /// [`Driver::adopt_past_epochs`] or
+    /// [`Driver::forget_later_epochs`] changed the group's own records;
     /// there is no output.
     Maintained,
     /// [`Driver::follow`] started following a group as a hub.
@@ -877,6 +880,22 @@ impl<S: Store> Driver<S> {
             Event::Maintained
         })
         .await
+    }
+
+    /// Erases what would let `group`'s member follow the group into any
+    /// later epoch, writing the erasures before changing `group`; see
+    /// [`Group::forget_later_epochs`]. For a member whose removal is
+    /// agreed but not yet committed. Writing first is what makes the
+    /// erasure real: if the write fails, `group` still holds the keys
+    /// and the call can be made again.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Group::prepare_forget_later_epochs`] and
+    /// of the store; `group` is then unchanged.
+    pub async fn forget_later_epochs(&mut self, group: &mut Group) -> DriverResult<(), S::Error> {
+        self.persist(group.prepare_forget_later_epochs()?, |()| Event::Maintained)
+            .await
     }
 
     /// Replaces `group`'s policy, storing the new one before changing

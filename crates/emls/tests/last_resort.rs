@@ -63,18 +63,13 @@ fn consumed_with(seed: u64, extension: Extension) -> bool {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: public,
-            capabilities: Capabilities {
+        KeyPackageParams::new(SUITE, credential("bob"), public, MAX_LIFETIME)
+            .with_capabilities(Capabilities {
                 extensions: vec![extension.extension_type],
                 ..Capabilities::default()
-            },
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions(vec![extension]),
-        },
+            })
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions(vec![extension])),
     )
     .expect("KeyPackage starts");
     let bob = drive(
@@ -91,10 +86,8 @@ fn consumed_with(seed: u64, extension: Extension) -> bool {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob.key_package.clone()))]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("an Add produces a Welcome").body else {
         panic!("expected a Welcome")

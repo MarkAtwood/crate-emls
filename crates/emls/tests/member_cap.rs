@@ -44,10 +44,7 @@ fn env(registry: &Registry) -> Env<'_> {
 
 /// The default policy with a cap of two members.
 fn capped() -> Policy {
-    Policy {
-        max_members: Some(2),
-        ..Policy::default()
-    }
+    Policy::default().with_max_members(Some(2))
 }
 
 /// The refusal every test expects.
@@ -112,10 +109,8 @@ fn dm(env: &Env<'_>, rng: &mut TestRng, extensions: Extensions, bob_policy: Poli
         env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
     );
     let bob = join(env, &welcome_of(welcome), &bob_kp, bob_sig, bob_policy)
         .expect("two members are within the cap");
@@ -209,19 +204,13 @@ fn a_third_member_by_value_is_refused_both_ways() {
             .expect_err("refused"),
         REFUSED
     );
-    let options = || CommitOptions {
-        proposals: vec![add.clone()],
-        ..CommitOptions::default()
-    };
+    let options = || CommitOptions::default().with_proposals(vec![add.clone()]);
     assert_eq!(
         make_commit(&env, rng, &alice, options()).expect_err("refused"),
         REFUSED
     );
 
-    let options = CommitOptions {
-        include_cached: false,
-        ..options()
-    };
+    let options = options().with_include_cached(false);
     let proposal = propose(&env, rng, &mut bob, add);
     refuses(&env, &mut alice, &proposal);
     let out = make_commit(&env, rng, &bob, options).expect("Bob sets no cap");
@@ -259,10 +248,7 @@ fn a_cached_add_is_refused_by_reference_and_skipped_when_committing() {
         &env,
         rng,
         &alice,
-        CommitOptions {
-            cached_proposal_mode: CachedProposalMode::AllOrError,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_cached_proposal_mode(CachedProposalMode::AllOrError),
     )
     .expect_err("one invalid cached Add fails the whole Commit");
     assert_eq!(all_or_error, REFUSED);
@@ -314,10 +300,7 @@ fn external_proposals_and_a_capped_hub_are_refused() {
     // A would-be member's own Add, where the policy admits them.
     let changes = alice
         .group
-        .set_policy(Policy {
-            new_member_proposals: true,
-            ..capped()
-        })
+        .set_policy(capped().with_new_member_proposals(true))
         .expect("encodes");
     alice.persist(&changes, &registry);
     let own_add = new_member_add(&alice, add.clone(), &carol_sig);
@@ -327,10 +310,7 @@ fn external_proposals_and_a_capped_hub_are_refused() {
         &env,
         rng,
         &bob,
-        CommitOptions {
-            proposals: vec![add],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![add]),
     )
     .expect("Bob sets no cap");
     assert_eq!(
@@ -358,13 +338,10 @@ fn a_welcome_into_a_larger_group_is_refused() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Add(Box::new(bob_kp.key_package)),
-                Proposal::Add(Box::new(carol_kp.key_package.clone())),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Add(Box::new(bob_kp.key_package)),
+            Proposal::Add(Box::new(carol_kp.key_package.clone())),
+        ]),
     );
     let welcome = welcome_of(welcome);
     let gi = group_info(&env, &alice, true);
@@ -378,10 +355,7 @@ fn a_welcome_into_a_larger_group_is_refused() {
             .expect("refused"),
         REFUSED
     );
-    let policy = Policy {
-        max_members: Some(3),
-        ..Policy::default()
-    };
+    let policy = Policy::default().with_max_members(Some(3));
     join(&env, &welcome, &carol_kp, carol_sig, policy).expect("three are within a cap of 3");
 }
 
@@ -404,21 +378,18 @@ fn join_external(
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: credential(name),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync,
-            authenticated_data: vec![],
-            policy,
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential(name), public)
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(resync)
+            .with_authenticated_data(vec![])
+            .with_policy(policy)
+            .with_pending(Vec::new())
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         &NoPsks,
     )?;
     drive(
@@ -504,13 +475,10 @@ fn a_remove_and_an_add_in_one_commit_stay_within_the_cap() {
         &env,
         rng,
         &alice,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Remove(bob.group.own_leaf()),
-                Proposal::Add(Box::new(carol_kp.key_package.clone())),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Remove(bob.group.own_leaf()),
+            Proposal::Add(Box::new(carol_kp.key_package.clone())),
+        ]),
     )
     .expect("two members after the commit");
     hub.validate(&env, &out.message, None)

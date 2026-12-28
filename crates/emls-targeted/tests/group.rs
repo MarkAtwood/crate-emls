@@ -7,10 +7,7 @@
 use emls::error::Check;
 use emls::group::{CommitOptions, CreateParams, Group, JoinInput, NoPsks};
 use emls::key_package::{KeyPackageParams, create_key_package};
-use emls::messages::{
-    Capabilities, CipherSuite, Credential, Extensions, Lifetime, MlsMessage, MlsMessageBody,
-    Proposal,
-};
+use emls::messages::{CipherSuite, Credential, Lifetime, MlsMessage, MlsMessageBody, Proposal};
 use emls::registry::Registry;
 use emls::state::Policy;
 use emls::step::{KeySigner, drive};
@@ -90,10 +87,7 @@ impl Member {
         rng: &mut TestRng,
         proposals: Vec<Proposal>,
     ) -> emls::group::CommitOutput {
-        let options = CommitOptions {
-            proposals,
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default().with_proposals(proposals);
         let step = self
             .group
             .commit(env, rng, options, &NoPsks)
@@ -119,17 +113,13 @@ fn group(env: &Env<'_>, rng: &mut TestRng) -> (Member, Member, Member) {
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"targeted".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"targeted".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        ),
     )
     .expect("starts");
     let group = drive(
@@ -151,15 +141,7 @@ fn group(env: &Env<'_>, rng: &mut TestRng) -> (Member, Member, Member) {
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: credential(name),
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                lifetime: MAX_LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, credential(name), public, MAX_LIFETIME),
         )
         .expect("starts");
         let kp = drive(
@@ -187,10 +169,7 @@ fn group(env: &Env<'_>, rng: &mut TestRng) -> (Member, Member, Member) {
                 key_package: &kp.key_package,
                 private: &kp.private,
                 ratchet_tree: None,
-                policy: Policy {
-                    past_epoch_max_age: Some(MAX_AGE),
-                    ..Policy::default()
-                },
+                policy: Policy::default().with_past_epoch_max_age(Some(MAX_AGE)),
             },
             &NoPsks,
         )

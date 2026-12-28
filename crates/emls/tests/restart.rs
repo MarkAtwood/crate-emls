@@ -82,10 +82,7 @@ fn staged_commit_survives_restart() {
             &env,
             rng,
             &mut bob,
-            CommitOptions {
-                wire_format,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_wire_format(wire_format),
         );
         restart(&env, &mut bob);
         let epoch = bob.group.state().epoch();
@@ -142,10 +139,7 @@ fn a_retried_commit_does_not_hide_the_first() {
     let rng = &mut TestRng::new(23);
     let [mut alice, mut bob, mut carol] = three(&env, rng);
     for wire_format in [WireFormat::PUBLIC_MESSAGE, WireFormat::PRIVATE_MESSAGE] {
-        let options = || CommitOptions {
-            wire_format,
-            ..CommitOptions::default()
-        };
+        let options = || CommitOptions::default().with_wire_format(wire_format);
         let first = stage_commit(&env, rng, &mut bob, options());
         for _ in 0..6 {
             let _retry = stage_commit(&env, rng, &mut bob, options());
@@ -177,10 +171,7 @@ fn a_staged_private_commit_consumes_its_handshake_key() {
         &env,
         rng,
         &mut bob,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
     );
     let unsigned = bob
         .group
@@ -250,11 +241,9 @@ fn a_staged_private_commit_records_secrets_not_the_commit() {
             .commit(
                 &env,
                 rng,
-                CommitOptions {
-                    wire_format: WireFormat::PRIVATE_MESSAGE,
-                    force_path: true,
-                    ..options
-                },
+                options
+                    .with_wire_format(WireFormat::PRIVATE_MESSAGE)
+                    .with_force_path(true),
                 &NoPsks,
             )
             .expect("commit starts");
@@ -279,10 +268,7 @@ fn a_staged_private_commit_records_secrets_not_the_commit() {
     };
     let (empty_record, empty_written, empty_message) = staged(CommitOptions::default(), rng);
     let (add_record, add_written, add_message) = staged(
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(dave.key_package))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(dave.key_package))]),
         rng,
     );
     assert!(add_message > empty_message, "{add_message} {empty_message}");

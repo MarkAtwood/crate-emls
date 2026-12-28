@@ -46,7 +46,7 @@ const SUITE: CipherSuite = CipherSuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_ED2
 /// code point: X-Wing, AES-128-GCM, HKDF-SHA256 and SHA-256, Ed25519.
 const TS_XWING: CipherSuite = CipherSuite(0xf013);
 
-/// The draft-ietf-mls-pq-ciphersuites-08 suite of the same algorithms as
+/// The draft-ietf-mls-pq-ciphersuites-09 suite of the same algorithms as
 /// [`TS_XWING`].
 const EMLS_XWING: CipherSuite = CipherSuite::MLS_128_MLKEM768X25519_AES128GCM_SHA256_ED25519;
 
@@ -55,7 +55,7 @@ const EMLS_XWING: CipherSuite = CipherSuite::MLS_128_MLKEM768X25519_AES128GCM_SH
 ///
 /// It derives an X-Wing key pair from the seed `SHAKE256(ikm)` (32
 /// octets), as hpke-rs 0.7 does for OpenMLS, where draft-ietf-hpke-pq,
-/// which draft-ietf-mls-pq-ciphersuites-08 cites, derives it as
+/// which draft-ietf-mls-pq-ciphersuites-09 cites, derives it as
 /// `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", Nsk)`, as emls does.
 /// With the draft's derivation the two cannot share a group (ts-mls
 /// refuses the Welcome: "Derived public key does not match the ratchet
@@ -255,10 +255,7 @@ const FOREVER: Lifetime = Lifetime {
 /// total leaf lifetime is not bounded (RFC 9420 §7.2), since the peer's
 /// leaves, like [`FOREVER`], never expire.
 fn policy() -> Policy {
-    Policy {
-        max_leaf_lifetime: u64::MAX,
-        ..Policy::default()
-    }
+    Policy::default().with_max_leaf_lifetime(u64::MAX)
 }
 
 /// The emls operations of `suite`.
@@ -476,17 +473,17 @@ impl Emls {
         let step = Group::create(
             env,
             rng,
-            CreateParams {
-                group_id: group_id.to_vec(),
-                cipher_suite: self.suite,
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: FOREVER,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-                policy: policy(),
-            },
+            CreateParams::new(
+                group_id.to_vec(),
+                self.suite,
+                self.credential(),
+                self.public.clone(),
+                FOREVER,
+            )
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default())
+            .with_policy(policy()),
         )
         .expect("group creation starts");
         self.group = Some(
@@ -501,15 +498,10 @@ impl Emls {
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: self.suite,
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: Capabilities::default(),
-                lifetime: FOREVER,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(self.suite, self.credential(), self.public.clone(), FOREVER)
+                .with_capabilities(Capabilities::default())
+                .with_leaf_extensions(Extensions::default())
+                .with_extensions(Extensions::default()),
         )
         .expect("KeyPackage creation starts");
         let kp = drive(step, env, rng, &self.signer()).expect("emls creates a KeyPackage");
@@ -688,10 +680,7 @@ fn emls_creates_tsmls_joins() {
         let (commit, welcome) = alice.commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![key_package(&kp[0])],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![key_package(&kp[0])]),
         );
         if name == "carol" {
             assert_eq!(ts.ask_with("handle", "bob", &commit), ["commit", "2"]);
@@ -731,10 +720,7 @@ fn emls_creates_tsmls_joins() {
     let (c, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
     );
     ts.ask_with("handle", "bob", &c);
     ts.ask_with("handle", "carol", &c);
@@ -743,10 +729,7 @@ fn emls_creates_tsmls_joins() {
     let (c, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(2))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(2))]),
     );
     ts.ask_with("handle", "bob", &c);
     assert_eq!(ts.ask_with("handle", "carol", &c), ["removed"]);
@@ -778,10 +761,7 @@ fn tsmls_creates_emls_joins() {
     let (c, w) = bob.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![key_package(&carol_kp[0])],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![key_package(&carol_kp[0])]),
     );
     ts.ask_with("handle", "alice", &c);
     ts.ask_with("join", "carol", &w.expect("an Add yields a Welcome"));
@@ -889,21 +869,18 @@ fn external_joins_both_ways() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: bob.credential(),
-            signature_key: bob.public.clone(),
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: vec![],
-            policy: policy(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(bob.credential(), bob.public.clone())
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(None)
+            .with_authenticated_data(vec![])
+            .with_policy(policy())
+            .with_pending(Vec::new())
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         &NoPsks,
     )
     .expect("the external join starts");
@@ -961,7 +938,7 @@ fn external_joins_both_ways() {
 }
 
 /// In ts-mls's X-Wing suite, numbered 0xf013 by ts-mls and 0x0010 by
-/// draft-ietf-mls-pq-ciphersuites-08, each side creates a group the other
+/// draft-ietf-mls-pq-ciphersuites-09, each side creates a group the other
 /// joins by Welcome; both commit with paths, as PublicMessage and
 /// PrivateMessage, so that each encapsulates to the other's X-Wing keys,
 /// and both send data. Every member agrees after every step. ts-mls's
@@ -982,10 +959,7 @@ fn xwing_suite_both_ways() {
     let (_, welcome) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![key_package(&kp[0])],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![key_package(&kp[0])]),
     );
     ts.ask_with("join", "bob", &welcome.expect("an Add yields a Welcome"));
     agree(&mut alice, &mut ts, &["bob"]);
@@ -1001,10 +975,7 @@ fn xwing_suite_both_ways() {
     let (c, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
     );
     ts.ask_with("handle", "bob", &c);
     agree(&mut alice, &mut ts, &["bob"]);

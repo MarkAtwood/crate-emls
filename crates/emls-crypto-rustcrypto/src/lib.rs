@@ -3,11 +3,21 @@
 //! [`RustCryptoProvider`] implements the seven cipher suites RFC 9420
 //! §17.1 numbers, 0x0001 to 0x0007, with the RustCrypto primitives and
 //! the `hpke` crate, and with the `pq` feature (on by
-//! default) the eleven suites of draft-ietf-mls-pq-ciphersuites-08,
+//! default) the eleven suites of draft-ietf-mls-pq-ciphersuites-09,
 //! 0x0010 to 0x0017 and 0x0020 to 0x0022: ML-KEM, X-Wing and the
 //! ML-KEM/ECDH hybrids of draft-ietf-hpke-pq through `hpke`, and ML-DSA
 //! through `ml-dsa`. It is `no_std` and draws all randomness from the
 //! caller's [`RandomSource`].
+//!
+//! The post-quantum suites follow an Internet-Draft, and its two halves
+//! are at different stages (checked 2026-12-25). The code points are
+//! settled: the eleven values are identical in -08 and -09, and IANA
+//! review reached "IANA OK - Actions Needed" on 2026-12-23. The key
+//! derivation is not: draft-ietf-mls-pq-ciphersuites defines none and
+//! defers the KEMs to draft-ietf-hpke-pq, which is at -05 with no
+//! shepherd, no responsible AD and no ballot, and whose seed length
+//! already moved from 32 to 64 bytes between -03 and -05. A PQ group's
+//! wire bytes can still change; the RFC 9420 suites' cannot.
 //!
 //! The X448 and Ed448 suites, 0x0004 and 0x0006, come with the
 //! `curve448` feature (on by default). They use RustCrypto prerelease
@@ -167,7 +177,7 @@ const CURVE448_SUITES: &[Suite] = &[
 #[cfg(not(feature = "curve448"))]
 const CURVE448_SUITES: &[Suite] = &[];
 
-/// The suites of draft-ietf-mls-pq-ciphersuites-08 (Table 2), after the
+/// The suites of draft-ietf-mls-pq-ciphersuites-09 (Table 2), after the
 /// RFC 9420 ones in preference order.
 #[cfg(feature = "pq")]
 const PQ_SUITES: &[Suite] = &[

@@ -597,8 +597,11 @@ pub fn open_revision(
 /// Returns [`Check::WrongMessageType`] for a message in another wire
 /// format, [`Check::FutureEpoch`] or [`Check::PastEpoch`] for an epoch the
 /// group does not hold or that has outlived `Policy::past_epoch_max_age`
-/// at `env.now` (as a late PrivateMessage would be), and otherwise
-/// [`open`]'s errors.
+/// at `env.now` (as a late PrivateMessage would be),
+/// [`Error::Forgotten`](emls::Error::Forgotten) for a member that has
+/// erased its leaf key with
+/// [`Group::forget_later_epochs`](emls::group::Group::forget_later_epochs),
+/// and otherwise [`open`]'s errors.
 pub fn open_in_group(env: &Env<'_>, group: &Group, message: &MlsMessage) -> Result<Opened> {
     let MlsMessageBody::Other { wire_format, body } = &message.body else {
         return Err(Check::WrongMessageType.into());
@@ -616,7 +619,9 @@ pub fn open_in_group(env: &Env<'_>, group: &Group, message: &MlsMessage) -> Resu
         ops,
         &TargetedKeys::for_group_epoch(env, group, epoch)?,
         group.own_leaf(),
-        group.leaf_private_key(),
+        group
+            .leaf_private_key()
+            .ok_or(emls::error::Error::Forgotten)?,
         &message,
         |leaf| group.signature_key_in(epoch, leaf).map(<[u8]>::to_vec),
     )

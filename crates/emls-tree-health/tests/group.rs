@@ -7,8 +7,7 @@ use emls::Env;
 use emls::group::{CommitOptions, CreateParams, Group, JoinInput, NoPsks};
 use emls::key_package::{KeyPackageParams, create_key_package};
 use emls::messages::{
-    Capabilities, CipherSuite, Content, Credential, Extensions, Lifetime, MlsMessage,
-    MlsMessageBody, Proposal,
+    CipherSuite, Content, Credential, Lifetime, MlsMessage, MlsMessageBody, Proposal,
 };
 use emls::registry::Registry;
 use emls::state::Policy;
@@ -100,17 +99,13 @@ fn four(env: &Env<'_>, rng: &mut TestRng) -> Vec<Member> {
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"health".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"health".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        ),
     )
     .expect("creation starts");
     let key = KeySigner {
@@ -126,15 +121,7 @@ fn four(env: &Env<'_>, rng: &mut TestRng) -> Vec<Member> {
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: credential(name),
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                lifetime: MAX_LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, credential(name), public, MAX_LIFETIME),
         )
         .expect("KeyPackage starts");
         let key = KeySigner {
@@ -152,10 +139,7 @@ fn four(env: &Env<'_>, rng: &mut TestRng) -> Vec<Member> {
         env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: adds,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(adds),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("adds produce a Welcome").body else {
         panic!("expected a Welcome")

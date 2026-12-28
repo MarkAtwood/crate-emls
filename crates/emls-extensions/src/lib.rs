@@ -11,7 +11,13 @@
 //!
 //! [`register`] installs the extension's rules in a [`Registry`] together
 //! with the application's [`Component`]s, the logic that decides what each
-//! component's state may become. The core then enforces the draft's rules
+//! component's state may become. An application whose logic is one rule
+//! for every component, rather than a handler per component, gives
+//! [`register_with`] a [`ComponentRules`] in [`Registration::other`]
+//! instead; it serves every component ID the registry does not name.
+//! Both are registered once for a group and shared by its members: a
+//! component's new state goes into the next GroupContext, so members
+//! that compute it differently derive different epoch secrets. The core then enforces the draft's rules
 //! through its add-on hooks; it needs no other change:
 //!
 //! - A leaf whose `app_data_dictionary` has an entry its `app_components`
@@ -52,6 +58,12 @@
 //! The components this document defines, `app_components`, `safe_aad`
 //! and `content_media_types`, are updated by whole value as §5.1
 //! describes, without application logic.
+//!
+//! Four of those checks read a corner the draft leaves open, where
+//! another implementation reads it differently;
+//! [`register_with`] takes a [`ValidationPolicy`] that relaxes them one
+//! by one, for a deployment that must interoperate with such a peer.
+//! [`register`] relaxes none.
 //!
 //! # Limits
 //!
@@ -251,14 +263,22 @@ impl AppDataDictionary {
     }
 
     /// Checks that every entry but `app_components` and `safe_aad` is
-    /// listed in `app_components`.
-    fn check_listed(&self) -> core::result::Result<(), emls::error::Refusal> {
+    /// listed in `app_components`. With `empty_on_malformed`, an
+    /// `app_components` that does not decode is read as an empty list
+    /// instead of refusing the dictionary; every other entry is then
+    /// unlisted, so only a dictionary with no other entry passes.
+    fn check_listed(
+        &self,
+        empty_on_malformed: bool,
+    ) -> core::result::Result<(), emls::error::Refusal> {
         // A set: a leaf's own dictionary sets the length of both sides.
-        let listed: BTreeSet<ComponentId> = self
-            .components(APP_COMPONENTS)
-            .map_err(|_| "a malformed app_components")?
-            .into_iter()
-            .collect();
+        let listed: BTreeSet<ComponentId> = match self.components(APP_COMPONENTS) {
+            Ok(list) => list,
+            Err(_) if empty_on_malformed => Vec::new(),
+            Err(_) => return Err("a malformed app_components".into()),
+        }
+        .into_iter()
+        .collect();
         if self
             .0
             .keys()
@@ -402,6 +422,112 @@ pub trait Component: core::fmt::Debug + Send + Sync {
     }
 }
 
+/// Application logic for every component the registry does not name
+/// one by one (§4.7, §4.8): one set of rules serving many component
+/// IDs, each method taking the ID it is called for.
+///
+/// A [`Component`] is the rules of one component, registered under its
+/// ID. Some applications instead have one rule for every component they
+/// carry, decided by the ID rather than by a handler chosen per ID, and
+/// some accept components whose IDs they do not know in advance. Give
+/// [`Registration::other`] such an application's rules; the components
+/// named in [`Registration::components`] keep their own, and
+/// `app_components`, `safe_aad` and `content_media_types` keep the
+/// ones this document defines.
+///
+/// The rules must be the same at every member. A component's new state
+/// goes into the next GroupContext, which feeds the key schedule and
+/// the confirmation tag, so two members that compute different bytes
+/// for one AppDataUpdate do not disagree about the component: they
+/// derive different epoch secrets and the group splits. What is
+/// computed here must therefore be a function of the arguments alone,
+/// the same in every build of the application that shares a group.
+/// Nothing in emls can check that, which is why these rules are
+/// registered once for a group rather than passed per operation.
+///
+/// Accepting an unknown component is narrower than it sounds: §5 makes
+/// a GroupContext invalid if its `app_data_dictionary` has an entry for
+/// a component its `app_components` does not list, and emls enforces
+/// that, so state can only appear for a component the group agreed to
+/// carry.
+pub trait ComponentRules: core::fmt::Debug + Send + Sync {
+    /// Returns the new state of component `id` in the group context,
+    /// from its `current` state (`None` if it has none), the `updates`
+    /// of a commit's AppDataUpdate proposals for it with their senders
+    /// in commit order, and the group `before` the commit.
+    ///
+    /// This is [`Component::update_in`] with the component's ID, since
+    /// one implementation serves many.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the updates are invalid, which rejects the
+    /// commit.
+    fn update(
+        &self,
+        id: ComponentId,
+        current: Option<&[u8]>,
+        updates: &[(Sender, &[u8])],
+        before: &Before<'_>,
+    ) -> core::result::Result<Bytes, emls::error::Refusal>;
+
+    /// Checks the data of an AppEphemeral proposal for component `id`.
+    /// The default refuses ephemeral data, as [`Component::ephemeral`]
+    /// does.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the data is invalid, which rejects the commit.
+    fn ephemeral(
+        &self,
+        id: ComponentId,
+        sender: Sender,
+        data: &[u8],
+    ) -> core::result::Result<(), emls::error::Refusal> {
+        let _ = (id, sender, data);
+        Err("the component takes no ephemeral data".into())
+    }
+
+    /// Checks a remove of component `id`'s state by `sender`. The
+    /// default allows it, as [`Component::remove`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the removal is invalid.
+    fn remove(
+        &self,
+        id: ComponentId,
+        sender: Sender,
+    ) -> core::result::Result<(), emls::error::Refusal> {
+        let _ = (id, sender);
+        Ok(())
+    }
+
+    /// Checks component `id`'s `state` in a settled epoch, as
+    /// [`Component::validate_epoch`] does for a named component.
+    ///
+    /// It runs for every entry of the epoch's `app_data_dictionary`
+    /// these rules serve, so, unlike a named component's, it does not
+    /// run for a component the group has no state for: there is no list
+    /// of the IDs these rules might serve. A rule that must hold even
+    /// when a component is absent belongs in a [`Component`] registered
+    /// for that ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the epoch is invalid, which rejects the
+    /// commit, or the group being created, joined or observed.
+    fn validate_epoch(
+        &self,
+        id: ComponentId,
+        state: &[u8],
+        epoch: &EpochCheck<'_>,
+    ) -> core::result::Result<(), emls::error::Refusal> {
+        let _ = (id, state, epoch);
+        Ok(())
+    }
+}
+
 /// The group before the commit whose AppDataUpdate proposals a
 /// [`Component::update_in`] applies.
 #[derive(Debug, Clone, Copy)]
@@ -480,11 +606,17 @@ pub struct AppEphemeral {
     pub data: Bytes,
 }
 
-/// The extension's configuration: the application's components.
+/// The extension's configuration: the application's components and
+/// which of the draft's checks are relaxed.
 #[derive(Debug)]
 struct Config {
     /// The application's components by identifier.
     components: BTreeMap<ComponentId, Arc<dyn Component>>,
+    /// The rules for every component `components` does not name.
+    other: Option<Arc<dyn ComponentRules>>,
+    /// Which checks are relaxed; [`ValidationPolicy::default`] relaxes
+    /// none.
+    policy: ValidationPolicy,
 }
 
 impl Config {
@@ -493,6 +625,7 @@ impl Config {
     fn knows(&self, id: ComponentId) -> bool {
         matches!(id, APP_COMPONENTS | SAFE_AAD | CONTENT_MEDIA_TYPES)
             || self.components.contains_key(&id)
+            || self.other.is_some()
     }
 
     /// Returns a component's new state after `updates` (§4.7, §5.1).
@@ -517,13 +650,15 @@ impl Config {
                 }
                 Ok(last.to_vec())
             }
-            _ => {
-                let component = self
-                    .components
-                    .get(&id)
-                    .ok_or(rule("an unknown component"))?;
-                component.update_in(current, updates, before).map_err(rule)
-            }
+            _ => match self.components.get(&id) {
+                Some(component) => component.update_in(current, updates, before).map_err(rule),
+                None => self
+                    .other
+                    .as_ref()
+                    .ok_or(rule("an unknown component"))?
+                    .update(id, current, updates, before)
+                    .map_err(rule),
+            },
         }
     }
 }
@@ -531,6 +666,217 @@ impl Config {
 /// Returns a [`Check::AddOnRule`] error.
 fn rule(reason: impl Into<emls::error::Refusal>) -> emls::Error {
     emls::Error::Check(Check::AddOnRule(reason.into()))
+}
+
+/// The component IDs reserved for GREASE (§5.2 and Table 1 of §7.4):
+/// 0x0A0A to 0x7A7A. The MLS registry's other GREASE values, 0x8A8A and
+/// up, are Private Use in the component registry, so they are not
+/// GREASE for a component and this list is shorter than
+/// [`emls::grease::VALUES`].
+pub const GREASE_COMPONENTS: [ComponentId; 8] = [
+    ComponentId(0x0A0A),
+    ComponentId(0x1A1A),
+    ComponentId(0x2A2A),
+    ComponentId(0x3A3A),
+    ComponentId(0x4A4A),
+    ComponentId(0x5A5A),
+    ComponentId(0x6A6A),
+    ComponentId(0x7A7A),
+];
+
+/// Whether `id` is one of [`GREASE_COMPONENTS`].
+#[must_use]
+pub fn is_grease_component(id: ComponentId) -> bool {
+    GREASE_COMPONENTS.contains(&id)
+}
+
+/// Which of the draft's checks on leaves and messages are relaxed.
+///
+/// Every field relaxes one check. Each exists because the draft leaves a
+/// corner open that another implementation reads the other way, and two
+/// members that disagree there refuse each other's leaves or messages
+/// instead of interoperating.
+///
+/// [`Default`] turns all four on, and [`register`] uses it. Every one
+/// is a corner draft-ietf-mls-extensions-11 leaves open rather than
+/// settled text emls declines to follow, so the default is to accept
+/// what a peer sends and let the working group settle the reading.
+/// Each is one `false` away from the strict reading, and the flip
+/// costs nothing emls sends.
+///
+/// Set a check the same way in every member of the group: a group whose
+/// members disagree about a check is a group where some members accept a
+/// leaf or a message the others refuse, which splits it.
+///
+/// Relaxing a check never makes emls send anything the draft does not
+/// allow; it only widens what emls accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ValidationPolicy {
+    /// Ignores GREASE component IDs in the group's required
+    /// `app_components` and `safe_aad` lists, rather than requiring every
+    /// leaf to list them.
+    ///
+    /// §5 says a leaf is invalid if the group's list names a component
+    /// the leaf's does not, with no exception for GREASE, and §5.2 lists
+    /// GREASE locations in leaves, KeyPackages and GroupInfos only, not
+    /// in a GroupContext. A group context that requires a GREASE
+    /// component is therefore ill-formed rather than something the draft
+    /// says to ignore, and emls refuses a leaf that does not list it.
+    /// Implementations that put GREASE in the required lists expect
+    /// every receiver to ignore it there, and against those a member
+    /// whose own GREASE value differs can never join.
+    pub ignore_required_grease: bool,
+    /// Accepts a SafeAAD item for a component the group's `safe_aad`
+    /// does not list, rather than refusing the message.
+    ///
+    /// §4.9 frames `authenticated_data` as a SafeAAD whenever the group
+    /// has `safe_aad`, and says what the items are, but not whether an
+    /// item for an unlisted component is an error. emls refuses it, so
+    /// that the components a group carries in its AAD are the ones it
+    /// agreed on. An implementation that only checks the framing will
+    /// send items this refuses.
+    pub allow_unlisted_safe_aad: bool,
+    /// Does not require a leaf to list the group's
+    /// `required_wire_formats` in its `supported_wire_formats`.
+    ///
+    /// §7.1.3 says the required formats are "mandatory for all MLS
+    /// members of the group to support", and §7.1.2 gives the leaf
+    /// extension that says so, but no rule spells out the leaf check the
+    /// way §5 does for components, so emls does not make it. mimid does
+    /// not send `supported_wire_formats` at all, while still writing
+    /// `required_wire_formats` into the groups it creates, so making the
+    /// check refuses every one of its leaves. Set this `false` to make
+    /// it, and a group cannot then require a format one of its members
+    /// never claimed.
+    pub skip_leaf_wire_formats: bool,
+    /// Reads a leaf's `app_components` or `safe_aad` that does not decode
+    /// as an empty list, rather than refusing the leaf.
+    ///
+    /// §5 makes a leaf invalid for what its lists say, and says nothing
+    /// about a list that is not a `ComponentsList` at all. mimid reads
+    /// one as empty and records the silence as its own choice, and emls
+    /// follows it. Read as empty, such a leaf supports nothing: it still
+    /// fails every requirement the group has, and an entry in its
+    /// dictionary is still unlisted, so this admits only a leaf that
+    /// claims nothing and is required to support nothing. Set this
+    /// `false` to refuse the leaf instead, on the ground that a leaf
+    /// whose own advertisement cannot be read cannot be checked against
+    /// the group's requirements. A malformed `app_data_dictionary` is
+    /// refused either way.
+    pub empty_malformed_leaf_lists: bool,
+}
+
+impl Default for ValidationPolicy {
+    /// Accepts what draft-ietf-mls-extensions-11 leaves open, and
+    /// enforces what it settles.
+    ///
+    /// All four start on. Each is a corner the draft does not settle,
+    /// and a receiver that guesses the strict reading refuses a peer
+    /// that guessed the other one. GREASE is defined to be ignored, and
+    /// refusing a message for one unlisted AAD item throws away the
+    /// application payload with it. For the other two, mimid is the
+    /// only other implementation that makes these leaf checks, and it
+    /// reads both the way these defaults do.
+    fn default() -> Self {
+        Self {
+            ignore_required_grease: true,
+            allow_unlisted_safe_aad: true,
+            skip_leaf_wire_formats: true,
+            empty_malformed_leaf_lists: true,
+        }
+    }
+}
+
+impl ValidationPolicy {
+    /// Sets [`Self::ignore_required_grease`], ignores GREASE component IDs
+    /// in the group's required `app_components` and `safe_aad` lists,
+    /// rather than requiring every leaf to list them.
+    #[must_use]
+    pub const fn with_ignore_required_grease(mut self, ignore_required_grease: bool) -> Self {
+        self.ignore_required_grease = ignore_required_grease;
+        self
+    }
+
+    /// Sets [`Self::allow_unlisted_safe_aad`], accepts a SafeAAD item for a
+    /// component the group's `safe_aad` does not list, rather than refusing
+    /// the message.
+    #[must_use]
+    pub const fn with_allow_unlisted_safe_aad(mut self, allow_unlisted_safe_aad: bool) -> Self {
+        self.allow_unlisted_safe_aad = allow_unlisted_safe_aad;
+        self
+    }
+
+    /// Sets [`Self::skip_leaf_wire_formats`], does not require a leaf to
+    /// list the group's `required_wire_formats` in its
+    /// `supported_wire_formats`.
+    #[must_use]
+    pub const fn with_skip_leaf_wire_formats(mut self, skip_leaf_wire_formats: bool) -> Self {
+        self.skip_leaf_wire_formats = skip_leaf_wire_formats;
+        self
+    }
+
+    /// Sets [`Self::empty_malformed_leaf_lists`], reads a leaf's
+    /// `app_components` or `safe_aad` that does not decode as an empty
+    /// list, rather than refusing the leaf.
+    #[must_use]
+    pub const fn with_empty_malformed_leaf_lists(
+        mut self,
+        empty_malformed_leaf_lists: bool,
+    ) -> Self {
+        self.empty_malformed_leaf_lists = empty_malformed_leaf_lists;
+        self
+    }
+}
+
+/// What [`register_with`] installs: the application's components, its
+/// rules for the rest, and which of the draft's checks are relaxed.
+///
+/// [`Default`] names no component, gives no rules for the rest, and
+/// relaxes nothing, so a value built with `..Registration::default()`
+/// keeps every default.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct Registration {
+    /// The components the application names one by one, each with its
+    /// own rules: its own and those of other add-ons, such as
+    /// `emls-didwebvh`'s heads component, which that add-on's `register`
+    /// passes on here.
+    pub components: Vec<(ComponentId, Arc<dyn Component>)>,
+    /// The rules for every other component, if the application has one
+    /// set of them; without it an AppDataUpdate or AppEphemeral for a
+    /// component `components` does not name is refused.
+    pub other: Option<Arc<dyn ComponentRules>>,
+    /// Which of the draft's checks are relaxed.
+    pub policy: ValidationPolicy,
+}
+
+impl Registration {
+    /// Sets [`Self::components`], the components the application names one
+    /// by one, each with its own rules: its own and those of other add-ons,
+    /// such as `emls-didwebvh`'s heads component, which that add-on's
+    /// `register` passes on here.
+    #[must_use]
+    pub fn with_components(mut self, components: Vec<(ComponentId, Arc<dyn Component>)>) -> Self {
+        self.components = components;
+        self
+    }
+
+    /// Sets [`Self::other`], the rules for every other component, if the
+    /// application has one set of them; without it an AppDataUpdate or
+    /// AppEphemeral for a component `components` does not name is refused.
+    #[must_use]
+    pub fn with_other(mut self, other: Option<Arc<dyn ComponentRules>>) -> Self {
+        self.other = other;
+        self
+    }
+
+    /// Sets [`Self::policy`], which of the draft's checks are relaxed.
+    #[must_use]
+    pub fn with_policy(mut self, policy: ValidationPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
 }
 
 /// Registers the extension with `registry`, with every component the
@@ -548,13 +894,39 @@ pub fn register(
     registry: &mut Registry,
     components: impl IntoIterator<Item = (ComponentId, Arc<dyn Component>)>,
 ) {
+    register_with(
+        registry,
+        Registration {
+            components: components.into_iter().collect(),
+            ..Registration::default()
+        },
+    );
+}
+
+/// [`register`] with everything [`Registration`] holds: the
+/// application's named components, its [`ComponentRules`] for the rest,
+/// and a [`ValidationPolicy`] in place of the draft's own checks where
+/// it relaxes them. Every member of a group should register the same
+/// rules and the same policy.
+///
+/// # Panics
+///
+/// As [`register`].
+pub fn register_with(registry: &mut Registry, registration: Registration) {
     assert!(
         registry.proposal_handler(APP_DATA_UPDATE).is_none(),
         "emls_extensions::register was already called for this registry; \
          pass every component in one call"
     );
+    let Registration {
+        components,
+        other,
+        policy,
+    } = registration;
     let config = Arc::new(Config {
         components: components.into_iter().collect(),
+        other,
+        policy,
     });
     registry.register_proposal(APP_DATA_UPDATE, |r| AppDataUpdate::decode(r).map(|_| ()));
     registry.register_proposal_handler(APP_DATA_UPDATE, Arc::new(UpdateHandler(config.clone())));
@@ -563,7 +935,12 @@ pub fn register(
     registry.register_proposal(SELF_REMOVE, |_| Ok(()));
     registry.register_proposal_handler(SELF_REMOVE, Arc::new(SelfRemoveHandler));
     registry.register_extension_handler(APP_DATA_DICTIONARY, Arc::new(DictionaryRules(config)));
-    registry.register_extension_handler(REQUIRED_WIRE_FORMATS, Arc::new(WireFormatRules));
+    registry.register_extension_handler(
+        REQUIRED_WIRE_FORMATS,
+        Arc::new(WireFormatRules {
+            skip_leaves: policy.skip_leaf_wire_formats,
+        }),
+    );
     registry.register_extension_handler(SUPPORTED_WIRE_FORMATS, Arc::new(LeafNodeOnly));
 }
 
@@ -583,15 +960,18 @@ pub const fn self_remove() -> emls::messages::Proposal {
 struct DictionaryRules(Arc<Config>);
 
 impl DictionaryRules {
-    /// Checks a leaf against the group's required components.
+    /// Checks a leaf against the group's required components, as
+    /// [`ValidationPolicy`] relaxes the check.
     fn check_leaf(
+        &self,
         leaf: &LeafNode,
         group: Option<&Extensions>,
     ) -> core::result::Result<(), emls::error::Refusal> {
+        let policy = self.0.policy;
         let own = AppDataDictionary::from_extensions(&leaf.extensions)
             .map_err(|_| "a malformed app_data_dictionary")?
             .unwrap_or_default();
-        own.check_listed()?;
+        own.check_listed(policy.empty_malformed_leaf_lists)?;
         let Some(group) = group
             .map(required_lists)
             .transpose()
@@ -603,12 +983,18 @@ impl DictionaryRules {
         for (which, required) in [APP_COMPONENTS, SAFE_AAD].into_iter().zip(group) {
             let required = required.unwrap_or_default();
             // A set: the leaf sets its length, and the group the other's.
-            let supported: BTreeSet<ComponentId> = own
-                .components(which)
-                .map_err(|_| "a malformed supported list")?
-                .into_iter()
-                .collect();
-            if required.iter().any(|c| !supported.contains(c)) {
+            let supported: BTreeSet<ComponentId> = match own.components(which) {
+                Ok(list) => list,
+                Err(_) if policy.empty_malformed_leaf_lists => Vec::new(),
+                Err(_) => return Err("a malformed supported list".into()),
+            }
+            .into_iter()
+            .collect();
+            if required
+                .iter()
+                .filter(|c| !(policy.ignore_required_grease && is_grease_component(**c)))
+                .any(|c| !supported.contains(c))
+            {
                 return Err("a leaf lacks a component the group requires".into());
             }
         }
@@ -632,15 +1018,17 @@ impl ExtensionHandler for DictionaryRules {
         leaf: &LeafNode,
         check: &LeafCheck<'_>,
     ) -> core::result::Result<(), emls::error::Refusal> {
-        Self::check_leaf(leaf, check.extensions)
+        self.check_leaf(leaf, check.extensions)
     }
 
     fn validate_group(&self, extensions: &Extensions, tree: &PublicTree) -> Result<()> {
         if let Some(d) = AppDataDictionary::from_extensions(extensions)? {
-            d.check_listed().map_err(rule)?;
+            // The group's own lists, which no policy relaxes: a group
+            // context that cannot be read is not one to join.
+            d.check_listed(false).map_err(rule)?;
         }
         tree.leaves()
-            .try_for_each(|(_, leaf)| Self::check_leaf(leaf, Some(extensions)))
+            .try_for_each(|(_, leaf)| self.check_leaf(leaf, Some(extensions)))
             .map_err(rule)
     }
 
@@ -656,7 +1044,8 @@ impl ExtensionHandler for DictionaryRules {
             EpochSource::Commit(commit) => {
                 for (i, leaf) in epoch.tree.leaves() {
                     if commit.tree.leaf(i) != Some(leaf) {
-                        Self::check_leaf(leaf, Some(&commit.context.extensions)).map_err(rule)?;
+                        self.check_leaf(leaf, Some(&commit.context.extensions))
+                            .map_err(rule)?;
                     }
                 }
             }
@@ -670,7 +1059,20 @@ impl ExtensionHandler for DictionaryRules {
             component
                 .validate_epoch(dictionary.0.get(id).map(Vec::as_slice), epoch)
                 .map_err(rule)
-        })
+        })?;
+        // The rules for the rest run on the state the epoch has, since
+        // the IDs they serve are not listed anywhere.
+        let Some(other) = &self.0.other else {
+            return Ok(());
+        };
+        dictionary
+            .0
+            .iter()
+            .filter(|(id, _)| {
+                !matches!(**id, APP_COMPONENTS | SAFE_AAD | CONTENT_MEDIA_TYPES)
+                    && !self.0.components.contains_key(id)
+            })
+            .try_for_each(|(id, state)| other.validate_epoch(*id, state, epoch).map_err(rule))
     }
 
     fn validate_authenticated_data(
@@ -678,12 +1080,15 @@ impl ExtensionHandler for DictionaryRules {
         extensions: &Extensions,
         authenticated_data: &[u8],
     ) -> core::result::Result<(), emls::error::Refusal> {
-        SafeAad::for_extensions(extensions, authenticated_data)
-            .map(|_| ())
-            .map_err(|e| match e {
-                emls::Error::Check(Check::AddOnRule(reason)) => reason,
-                _ => "authenticated_data that is not a SafeAAD".into(),
-            })
+        let read = if self.0.policy.allow_unlisted_safe_aad {
+            SafeAad::framed_for_extensions(extensions, authenticated_data)
+        } else {
+            SafeAad::for_extensions(extensions, authenticated_data)
+        };
+        read.map(|_| ()).map_err(|e| match e {
+            emls::Error::Check(Check::AddOnRule(reason)) => reason,
+            _ => "authenticated_data that is not a SafeAAD".into(),
+        })
     }
 
     fn validate_change(&self, old: &Extensions, new: &Extensions) -> Result<()> {
@@ -790,8 +1195,10 @@ fn apply_updates(
     for (id, ops) in &by_component {
         match ops.as_slice() {
             [(sender, AppDataOperation::Remove)] => {
-                if let Some(c) = config.components.get(id) {
-                    c.remove(*sender).map_err(rule)?;
+                match (config.components.get(id), &config.other) {
+                    (Some(c), _) => c.remove(*sender).map_err(rule)?,
+                    (None, Some(other)) => other.remove(*id, *sender).map_err(rule)?,
+                    (None, None) => {}
                 }
                 dictionary
                     .0
@@ -861,12 +1268,13 @@ impl ProposalHandler for EphemeralHandler {
         _tree: &PublicTree,
     ) -> Result<()> {
         let e: AppEphemeral = emls_codec::decode_exact(body)?;
-        let component = self
-            .0
-            .components
-            .get(&e.component_id)
-            .ok_or(rule("an AppEphemeral for an unknown component"))?;
-        component.ephemeral(sender, &e.data).map_err(rule)
+        match (self.0.components.get(&e.component_id), &self.0.other) {
+            (Some(component), _) => component.ephemeral(sender, &e.data).map_err(rule),
+            (None, Some(other)) => other
+                .ephemeral(e.component_id, sender, &e.data)
+                .map_err(rule),
+            (None, None) => Err(rule("an AppEphemeral for an unknown component")),
+        }
     }
 
     fn apply(
@@ -886,12 +1294,48 @@ impl ProposalHandler for EphemeralHandler {
 pub struct SafeAad(pub BTreeMap<ComponentId, Bytes>);
 
 impl SafeAad {
-    /// Encodes the items as a message's `authenticated_data`.
+    /// Encodes the items as a message's `authenticated_data`, for a
+    /// group whose context is `extensions`.
+    ///
+    /// Refuses an item for a component the group's `safe_aad` does not
+    /// list, which is the message a receiver reading §4.9 strictly
+    /// throws away whole. [`ValidationPolicy::allow_unlisted_safe_aad`]
+    /// decides whether emls accepts such a message; this decides
+    /// whether emls sends one, and it does not.
+    ///
+    /// Use [`Self::to_authenticated_data_unchecked`] to send one on
+    /// purpose, to exercise a peer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a rule error if an item is for a component the group's
+    /// `safe_aad` does not list, or an encode error if an item is too
+    /// large or the group's lists do not decode.
+    pub fn to_authenticated_data(&self, extensions: &Extensions) -> Result<Bytes> {
+        let listed: BTreeSet<ComponentId> = match required_lists(extensions)? {
+            Some([_, Some(aad)]) => aad.into_iter().collect(),
+            // No `safe_aad` in the group context: §4.9 does not frame
+            // `authenticated_data` as a SafeAAD at all, so any item here
+            // is one no receiver will read as one.
+            _ => BTreeSet::new(),
+        };
+        if self.0.iter().any(|(id, _)| !listed.contains(id)) {
+            return Err(rule("a SafeAAD item the group's safe_aad does not list"));
+        }
+        self.to_authenticated_data_unchecked()
+    }
+
+    /// [`Self::to_authenticated_data`] without the check that the
+    /// group's `safe_aad` lists every item's component: the encoding of
+    /// whatever items this holds.
+    ///
+    /// A receiver reading §4.9 strictly refuses the whole message, so
+    /// send one of these only to exercise that.
     ///
     /// # Errors
     ///
     /// Returns an encode error if an item is too large.
-    pub fn to_authenticated_data(&self) -> Result<Bytes> {
+    pub fn to_authenticated_data_unchecked(&self) -> Result<Bytes> {
         let mut w = Writer::new();
         encode_dictionary(&self.0, &mut w)?;
         Ok(w.into_bytes())
@@ -909,6 +1353,28 @@ impl SafeAad {
     /// not list.
     pub fn for_group(context: &GroupContext, authenticated_data: &[u8]) -> Result<Option<Self>> {
         Self::for_extensions(&context.extensions, authenticated_data)
+    }
+
+    /// [`Self::for_extensions`] without the check that every item is for
+    /// a component the group's `safe_aad` lists: the items of a
+    /// well-framed SafeAAD, whichever components they are for. This is
+    /// what [`ValidationPolicy::allow_unlisted_safe_aad`] reads a
+    /// message's `authenticated_data` with.
+    ///
+    /// # Errors
+    ///
+    /// Returns a decode error if the group requires Safe AAD and the
+    /// data is not a sorted SafeAAD.
+    pub fn framed_for_extensions(
+        extensions: &Extensions,
+        authenticated_data: &[u8],
+    ) -> Result<Option<Self>> {
+        if !matches!(required_lists(extensions)?, Some([_, Some(_)])) {
+            return Ok(None);
+        }
+        Ok(Some(Self(
+            emls_codec::decode_exact::<AppDataDictionary>(authenticated_data)?.0,
+        )))
     }
 
     /// [`Self::for_group`] for a group context with `extensions`.
@@ -1007,11 +1473,35 @@ pub fn grease_leaf_support(
     d.0.insert(APP_COMPONENTS, ComponentsList(listed).to_bytes()?);
     if !safe_aad.is_empty() {
         let mut aad = safe_aad.to_vec();
-        let taken: Vec<u16> = safe_aad.iter().map(|c| c.0).collect();
-        aad.push(ComponentId(emls::grease::value(rng, &taken)?));
+        aad.push(grease_component(rng, safe_aad)?);
         d.0.insert(SAFE_AAD, ComponentsList(aad).to_bytes()?);
     }
     d.to_extension()
+}
+
+/// Returns one of [`GREASE_COMPONENTS`], drawn from `rng` and none of
+/// `taken`; the first of them if every one is taken.
+///
+/// [`emls::grease::value`] draws from the MLS registry's 15 GREASE
+/// values, of which only the 8 below 0x8A8A are GREASE for a component.
+///
+/// # Errors
+///
+/// Returns [`emls::Error::Crypto`] if `rng` fails.
+pub fn grease_component(
+    rng: &mut dyn emls_crypto::RandomSource,
+    taken: &[ComponentId],
+) -> Result<ComponentId> {
+    let free: Vec<ComponentId> = GREASE_COMPONENTS
+        .into_iter()
+        .filter(|c| !taken.contains(c))
+        .collect();
+    if free.is_empty() {
+        return Ok(GREASE_COMPONENTS[0]);
+    }
+    let mut b = [0u8; 1];
+    rng.fill(&mut b).map_err(emls_crypto::CryptoError::from)?;
+    Ok(free[usize::from(b[0]) % free.len()])
 }
 
 /// Adds an entry of a GREASE component with up to 16 random bytes,
@@ -1027,8 +1517,7 @@ pub fn grease_entry(
     rng: &mut dyn emls_crypto::RandomSource,
     dictionary: &mut AppDataDictionary,
 ) -> Result<ComponentId> {
-    let taken: Vec<u16> = dictionary.0.keys().map(|c| c.0).collect();
-    let id = ComponentId(emls::grease::value(rng, &taken)?);
+    let id = grease_component(rng, &dictionary.0.keys().copied().collect::<Vec<_>>())?;
     let mut len = [0u8; 1];
     rng.fill(&mut len).map_err(emls_crypto::CryptoError::from)?;
     let mut data = alloc::vec![0u8; usize::from(len[0] % 17)];
@@ -1162,9 +1651,14 @@ pub fn supported_wire_formats(leaf: &LeafNode) -> core::result::Result<WireForma
 }
 
 /// The rules of §5 about wire formats: every leaf supports every wire
-/// format the group requires.
+/// format the group requires, unless
+/// [`ValidationPolicy::skip_leaf_wire_formats`] drops that check.
 #[derive(Debug)]
-struct WireFormatRules;
+struct WireFormatRules {
+    /// Whether leaves are not checked against the group's required
+    /// formats.
+    skip_leaves: bool,
+}
 
 /// Places an extension type in leaf nodes only, so the core refuses it
 /// elsewhere: `supported_wire_formats` (§7.1.2), which in a group context
@@ -1205,6 +1699,9 @@ impl ExtensionHandler for WireFormatRules {
         leaf: &LeafNode,
         check: &LeafCheck<'_>,
     ) -> core::result::Result<(), emls::error::Refusal> {
+        if self.skip_leaves {
+            return Ok(());
+        }
         let required = check
             .extensions
             .map(required_wire_formats)
@@ -1215,6 +1712,9 @@ impl ExtensionHandler for WireFormatRules {
     }
 
     fn validate_group(&self, extensions: &Extensions, tree: &PublicTree) -> Result<()> {
+        if self.skip_leaves {
+            return Ok(());
+        }
         let required = required_wire_formats(extensions)?;
         for (_, leaf) in tree.leaves() {
             Self::check(leaf, &required).map_err(rule)?;

@@ -93,13 +93,10 @@ fn hub_follows_a_group() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Add(Box::new(bob_kp.key_package.clone())),
-                Proposal::Add(Box::new(carol_kp.key_package.clone())),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Add(Box::new(bob_kp.key_package.clone())),
+            Proposal::Add(Box::new(carol_kp.key_package.clone())),
+        ]),
     );
     let gi = group_info(&env, &alice, false);
     let verdict = hub.accept(&env, &m, Some(&gi));
@@ -330,10 +327,7 @@ fn the_hub_bounds_its_proposal_cache() {
     };
     let rng = &mut TestRng::new(81);
     let mut alice = create(&env, rng, b"bounded", "alice", Extensions::default());
-    let policy = Policy {
-        max_cached_proposals: 1,
-        ..Policy::default()
-    };
+    let policy = Policy::default().with_max_cached_proposals(1);
     let gi = group_info(&env, &alice, true);
     let (group, _) = HubGroup::from_group_info(&env, &gi, None, policy).expect("follows");
     let mut hub = Hub {
@@ -595,10 +589,7 @@ fn the_hub_refuses_handshakes_after_a_reinit() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::ReInit(reinit)],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::ReInit(reinit)]),
     );
     hub.accept(&env, &m, None);
 
@@ -676,10 +667,7 @@ fn a_group_info_with_another_tree_is_refused() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(2))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(2))]),
     );
     let _ = deliver(&env, &mut bob, &m);
     let good = group_info(&env, &alice, true);

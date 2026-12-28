@@ -405,6 +405,7 @@ impl HubGroup {
                         confirmation_tag: tag,
                         policy: state.policy(),
                         reinit: pc.applied.reinit,
+                        forgotten: false,
                     },
                     tree: pc.tree,
                     private: None,

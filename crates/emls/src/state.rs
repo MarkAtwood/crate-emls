@@ -95,7 +95,7 @@ use emls_crypto::{HpkePrivateKey, PreparedVerifyingKey, Secret, SuiteOps};
 /// - 7: an `Epoch` part's external secret is optional, and a past epoch
 ///   has none; a past epoch's part of an earlier format reads without it.
 ///   Every other part reads the same as in format 6.
-pub const PART_FORMAT: u8 = 7;
+pub const PART_FORMAT: u8 = 8;
 
 /// The key of one stored part of a group's state.
 ///
@@ -411,6 +411,7 @@ pub const DEFAULT_MAX_LEAF_LIFETIME: u64 = 366 * 24 * 60 * 60;
 
 /// Caller choices that are part of a group's persisted state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Policy {
     /// Whether leaves' lifetimes are checked: against the time the caller
     /// gives ([`Env::now`](crate::Env::now)) and against
@@ -479,6 +480,79 @@ pub struct Policy {
     /// which is the intended, visible failure: the conversation stops
     /// rather than gaining a member unnoticed.
     pub max_members: Option<u32>,
+}
+
+impl Policy {
+    /// Sets [`Self::lifetime`], whether leaves' lifetimes are checked:
+    /// against the time the caller gives ([`Env::now`](crate::Env::now))
+    /// and against [`Self::max_leaf_lifetime`].
+    #[must_use]
+    pub const fn with_lifetime(mut self, lifetime: LifetimePolicy) -> Self {
+        self.lifetime = lifetime;
+        self
+    }
+
+    /// Sets [`Self::max_leaf_lifetime`], the longest total lifetime,
+    /// `not_after - not_before` in seconds, of a KeyPackage leaf (RFC 9420
+    /// §7.2): an Add's KeyPackage sent, received or committed, a KeyPackage
+    /// given to
+    /// [`validate_key_package`](crate::key_package::validate_key_package),
+    /// and the creator's own leaf, wherever the lifetime is checked against
+    /// the current time.
+    #[must_use]
+    pub const fn with_max_leaf_lifetime(mut self, max_leaf_lifetime: u64) -> Self {
+        self.max_leaf_lifetime = max_leaf_lifetime;
+        self
+    }
+
+    /// Sets [`Self::ratchet`], limits on out-of-order decryption.
+    #[must_use]
+    pub const fn with_ratchet(mut self, ratchet: RatchetConfig) -> Self {
+        self.ratchet = ratchet;
+        self
+    }
+
+    /// Sets [`Self::past_epochs`], how many epochs before the current one
+    /// keep their secrets, for resumption PSKs and late messages.
+    #[must_use]
+    pub const fn with_past_epochs(mut self, past_epochs: u32) -> Self {
+        self.past_epochs = past_epochs;
+        self
+    }
+
+    /// Sets [`Self::past_epoch_max_age`], how long, in seconds, a past
+    /// epoch keeps its secrets after it ended, on top of
+    /// [`Self::past_epochs`]; `None` keeps them by count alone.
+    #[must_use]
+    pub const fn with_past_epoch_max_age(mut self, past_epoch_max_age: Option<u64>) -> Self {
+        self.past_epoch_max_age = past_epoch_max_age;
+        self
+    }
+
+    /// Sets [`Self::new_member_proposals`], whether to accept Add proposals
+    /// a would-be member sends about itself (`new_member_proposal`
+    /// senders).
+    #[must_use]
+    pub const fn with_new_member_proposals(mut self, new_member_proposals: bool) -> Self {
+        self.new_member_proposals = new_member_proposals;
+        self
+    }
+
+    /// Sets [`Self::max_cached_proposals`], the most proposals cached in
+    /// one epoch; more are refused until the epoch ends.
+    #[must_use]
+    pub const fn with_max_cached_proposals(mut self, max_cached_proposals: u32) -> Self {
+        self.max_cached_proposals = max_cached_proposals;
+        self
+    }
+
+    /// Sets [`Self::max_members`], the most members the group may have,
+    /// counting every non-blank leaf; `None`, the default, sets no limit.
+    #[must_use]
+    pub const fn with_max_members(mut self, max_members: Option<u32>) -> Self {
+        self.max_members = max_members;
+        self
+    }
 }
 
 impl Default for Policy {
@@ -647,6 +721,14 @@ pub(crate) struct Core {
     /// then closed to further handshakes and lives on as the new group
     /// the ReInit describes (§11.2).
     pub(crate) reinit: Option<ReInit>,
+    /// Whether the member has forgotten what would take it past this
+    /// epoch: the epoch's init and external secrets and its own private
+    /// keys, erased by
+    /// [`forget_later_epochs`](crate::group::Group::forget_later_epochs).
+    /// A forgotten member keeps no [`GroupState::private`], which for
+    /// any other member would be a corrupt state; this tells the two
+    /// apart. Always false for a hub, which never held private keys.
+    pub(crate) forgotten: bool,
 }
 
 impl Encode for Core {
@@ -657,13 +739,15 @@ impl Encode for Core {
         w.opaque(&self.interim_transcript_hash)?;
         w.opaque(&self.confirmation_tag)?;
         self.policy.encode(w)?;
-        self.reinit.encode(w)
+        self.reinit.encode(w)?;
+        w.u8(u8::from(self.forgotten));
+        Ok(())
     }
 }
 
 impl Core {
     /// Decodes a `Core` part body in part format `format`, which decides
-    /// how its policy reads.
+    /// how its policy reads and whether it carries `forgotten`.
     fn decode_format(r: &mut Reader<'_>, format: u8) -> Result<Self, DecodeError> {
         let context = GroupContext::decode(r)?;
         let tree_size = TreeSize::new(r.u32()?).ok_or_else(|| r.invalid("tree size"))?;
@@ -675,6 +759,16 @@ impl Core {
             confirmation_tag: r.opaque()?.to_vec(),
             policy: Policy::decode_format(r, format)?,
             reinit: Option::decode(r)?,
+            // Formats before 8 predate forgetting, so nothing stored in
+            // one had forgotten.
+            forgotten: match format {
+                1..=7 => false,
+                _ => match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(r.invalid("forgotten flag")),
+                },
+            },
         })
     }
 }
@@ -1342,6 +1436,17 @@ impl GroupState {
         &self.core.context
     }
 
+    /// Returns whether the member has forgotten what would take it past
+    /// the current epoch
+    /// ([`Group::forget_later_epochs`](crate::group::Group::forget_later_epochs)).
+    /// Such a member still reads this epoch and can process the commit
+    /// that removes it, but it holds no private keys and cannot reach
+    /// another epoch. Always false for a hub.
+    #[must_use]
+    pub const fn forgotten(&self) -> bool {
+        self.core.forgotten
+    }
+
     /// Returns the confirmation tag of the commit that started the current
     /// epoch, which the epoch's GroupInfo carries.
     #[must_use]
@@ -1685,6 +1790,53 @@ impl GroupState {
     /// # Errors
     ///
     /// Returns [`Error::Encode`] if the part cannot be encoded.
+    /// Erases what would take the member past the current epoch and
+    /// returns the parts to write, as
+    /// [`Group::forget_later_epochs`](crate::group::Group::forget_later_epochs)
+    /// describes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Check::UnmergedCommit`] if a commit of the member's is
+    /// staged and not merged, and [`Error::Encode`] if a part cannot be
+    /// encoded. The state is then unchanged.
+    pub(crate) fn forget_later_epochs(&mut self) -> Result<Changes> {
+        Ok(self.prepare_forget_later_epochs()?.apply_with_changes().1)
+    }
+
+    /// Returns the transaction that erases what would take the member
+    /// past the current epoch, as [`Self::forget_later_epochs`] does. It
+    /// changes nothing if the member has already forgotten.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::forget_later_epochs`].
+    pub(crate) fn prepare_forget_later_epochs(&mut self) -> Result<Transaction<'_, ()>> {
+        if self.core.forgotten {
+            return Transaction::new(self, Effect::Delta(Delta::default()), ());
+        }
+        // Merging it would reach the next epoch, which is what this
+        // erasure is for; the member must finish or abandon it first.
+        if !self.unmerged.is_empty() {
+            return Err(Check::UnmergedCommit.into());
+        }
+        Transaction::new(self, Effect::Forget, ())
+    }
+
+    /// Applies [`Effect::Forget`]: drops the current epoch's init and
+    /// external secrets, the member's private keys and its pending
+    /// Update keys, and records that the member has forgotten.
+    fn forget(&mut self) {
+        self.core.forgotten = true;
+        self.private = None;
+        self.pending_updates = Vec::new();
+        let current = self.epoch();
+        if let Some(epoch) = self.epochs.get_mut(&current) {
+            epoch.keys.init_secret = None;
+            epoch.keys.external_secret = None;
+        }
+    }
+
     pub(crate) fn set_policy(&mut self, policy: Policy) -> Result<Changes> {
         Ok(self.prepare_set_policy(policy)?.apply_with_changes().1)
     }
@@ -1858,8 +2010,20 @@ impl GroupState {
         let tree = PublicTree::from_nodes(core.tree_size, nodes)?;
 
         let private = match core.own_leaf {
+            None if core.forgotten => {
+                return Err(Error::CorruptState("a hub that has forgotten"));
+            }
             None if private.is_empty() => None,
             None => return Err(Error::CorruptState("private keys without an own leaf")),
+            // A member that has forgotten erased every private key, so
+            // their absence is the stored form of forgetting rather than
+            // a store that lost them.
+            Some(_) if core.forgotten => {
+                if !private.is_empty() {
+                    return Err(Error::CorruptState("private keys after forgetting"));
+                }
+                None
+            }
             Some(leaf) => {
                 let leaf_key = private
                     .remove(&leaf.node())
@@ -2238,6 +2402,45 @@ impl<'g, O> Transaction<'g, O> {
                 diff_export_tree(*epoch, old, Some(tree), &mut changes)?;
                 changes
             }
+            Effect::Forget => {
+                let mut changes = Changes::default();
+                changes.put(
+                    PartKey::Core,
+                    &Core {
+                        forgotten: true,
+                        ..state.core.clone()
+                    },
+                )?;
+                let current = state.epoch();
+                if let Some(epoch) = state.epochs.get(&current) {
+                    // The epoch keeps its message secrets, so the member
+                    // still reads what it is already able to read; only
+                    // the two that reach the next epoch go.
+                    changes.put(
+                        PartKey::Epoch(current),
+                        &EpochPart {
+                            init_secret: None,
+                            external_secret: None,
+                            ..EpochPart::of(epoch)
+                        },
+                    )?;
+                }
+                if let Some(private) = &state.private {
+                    changes
+                        .erase
+                        .push(PartKey::PrivatePath(private.leaf().node()));
+                    changes.erase.extend(
+                        private
+                            .path_keys()
+                            .iter()
+                            .map(|(n, _)| PartKey::PrivatePath(*n)),
+                    );
+                }
+                if !state.pending_updates.is_empty() {
+                    changes.erase.push(PartKey::PendingUpdate);
+                }
+                changes
+            }
         };
         let mut changes = changes;
         state.stamp(&mut changes);
@@ -2292,6 +2495,7 @@ impl<'g, O> Transaction<'g, O> {
                     kept.export_tree = *tree;
                 }
             }
+            Effect::Forget => self.state.forget(),
         }
         self.state.version = version;
         (self.output, self.changes)
@@ -2323,6 +2527,10 @@ pub(crate) enum Effect {
     Policy(Policy),
     /// A kept epoch's new exporter tree, after a safe export.
     Export(u64, Box<ExportTree>),
+    /// The member's erasure of what would take it past the current
+    /// epoch: the epoch's init and external secrets, its private keys
+    /// and its pending Update keys.
+    Forget,
 }
 
 /// A member's move to the epoch a commit starts: everything about the new

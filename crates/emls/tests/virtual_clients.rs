@@ -23,9 +23,7 @@ use emls::group::{
 use emls::key_package::{
     KeyPackageParams, NewKeyPackage, create_key_package, create_key_package_with_seeds,
 };
-use emls::messages::{
-    Capabilities, Extensions, GroupInfo, MlsMessage, MlsMessageBody, Proposal, WireFormat,
-};
+use emls::messages::{Extensions, GroupInfo, MlsMessage, MlsMessageBody, Proposal, WireFormat};
 use emls::protect::ReuseGuard;
 use emls::registry::Registry;
 use emls::seed::{FirstPathSecret, KeyPackageSeeds, KeySeed, PathSeeds};
@@ -73,28 +71,17 @@ fn derived_commit(label: &str, wire_format: WireFormat) -> CommitOptions {
         leaf_key,
         first_path_secret,
     } = path_seeds(label);
-    CommitOptions {
-        wire_format,
-        leaf: Some(LeafChange {
-            encryption_key_seed: Some(leaf_key),
-            ..LeafChange::default()
-        }),
-        first_path_secret: Some(first_path_secret),
-        ..CommitOptions::default()
-    }
+    CommitOptions::default()
+        .with_wire_format(wire_format)
+        .with_leaf(Some(
+            LeafChange::default().with_encryption_key_seed(Some(leaf_key)),
+        ))
+        .with_first_path_secret(Some(first_path_secret))
 }
 
 /// The virtual client's KeyPackage parameters, with its signature key.
 fn vc_params(public: &[u8]) -> KeyPackageParams {
-    KeyPackageParams {
-        cipher_suite: SUITE,
-        credential: credential("vc"),
-        signature_key: public.to_vec(),
-        capabilities: Capabilities::default(),
-        lifetime: MAX_LIFETIME,
-        leaf_extensions: Extensions::default(),
-        extensions: Extensions::default(),
-    }
+    KeyPackageParams::new(SUITE, credential("vc"), public.to_vec(), MAX_LIFETIME)
 }
 
 /// The KeyPackage seeds both emulators derive for KeyPackage `index`.
@@ -143,13 +130,10 @@ fn group_with_vc(env: &Env<'_>, rng: &mut TestRng) -> [Member; 4] {
         env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Add(Box::new(carol_kp.key_package.clone())),
-                Proposal::Add(Box::new(first.key_package.clone())),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Add(Box::new(carol_kp.key_package.clone())),
+            Proposal::Add(Box::new(first.key_package.clone())),
+        ]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("adds produce a Welcome").body else {
         panic!("expected a Welcome")
@@ -307,10 +291,7 @@ fn emulators_frame_the_same_update() {
             .frame_update(
                 &env,
                 rng,
-                LeafChange {
-                    encryption_key_seed: Some(key_seed("update 1")),
-                    ..LeafChange::default()
-                },
+                LeafChange::default().with_encryption_key_seed(Some(key_seed("update 1"))),
                 WireFormat::PUBLIC_MESSAGE,
                 Vec::new(),
             )
@@ -356,21 +337,10 @@ fn derived_join(label: &str, public: &[u8], init: ExternalInit) -> ExternalJoinP
         leaf_key,
         first_path_secret,
     } = path_seeds(label);
-    ExternalJoinParams {
-        credential: credential("vc"),
-        signature_key: public.to_vec(),
-        capabilities: Capabilities::default(),
-        leaf_extensions: Extensions::default(),
-        resync: None,
-        authenticated_data: Vec::new(),
-        policy: Policy::default(),
-        pending: Vec::new(),
-        psks: Vec::new(),
-        encryption_key_seed: Some(leaf_key),
-        first_path_secret: Some(first_path_secret),
-        external_init: Some(init),
-        proposals: Vec::new(),
-    }
+    ExternalJoinParams::new(credential("vc"), public.to_vec())
+        .with_encryption_key_seed(Some(leaf_key))
+        .with_first_path_secret(Some(first_path_secret))
+        .with_external_init(Some(init))
 }
 
 /// Joins by external commit as `sig`, returning the joiner and the
@@ -422,10 +392,7 @@ fn an_emulator_follows_the_other_emulators_external_commit() {
                 &env,
                 rng,
                 &mut alice,
-                CommitOptions {
-                    proposals: vec![Proposal::Remove(LeafIndex(2))],
-                    ..CommitOptions::default()
-                },
+                CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(2))]),
             );
             deliver(&env, &mut carol, &removal);
             [alice, carol]
@@ -570,10 +537,7 @@ fn a_commit_uses_the_computed_reuse_guard() {
         &env,
         rng,
         &mut e1,
-        CommitOptions {
-            reuse_guard: Some(guard),
-            ..derived_commit("commit 1", WireFormat::PRIVATE_MESSAGE)
-        },
+        derived_commit("commit 1", WireFormat::PRIVATE_MESSAGE).with_reuse_guard(Some(guard)),
     );
     assert_eq!(calls[0].load(Ordering::Relaxed), 1, "called once");
     assert_eq!(
@@ -634,30 +598,20 @@ fn unusable_seeds_are_refused() {
         Ok(())
     );
 
-    let leaf = |seed| {
-        Some(LeafChange {
-            encryption_key_seed: Some(seed),
-            ..LeafChange::default()
-        })
-    };
+    let leaf = |seed| Some(LeafChange::default().with_encryption_key_seed(Some(seed)));
     let commit_with = |options| {
         e1.group
             .commit(&env, &mut TestRng::new(0), options, &NoPsks)
     };
     assert_eq!(
-        commit_with(CommitOptions {
-            leaf: leaf(short()),
-            ..CommitOptions::default()
-        })
-        .map(|_| ()),
+        commit_with(CommitOptions::default().with_leaf(leaf(short()))).map(|_| ()),
         Err(refused(KeyMaterialError::KeySeedLength))
     );
     for bad in [vec![1; 31], vec![1; 33]] {
         assert_eq!(
-            commit_with(CommitOptions {
-                first_path_secret: Some(FirstPathSecret::new(bad)),
-                ..CommitOptions::default()
-            })
+            commit_with(
+                CommitOptions::default().with_first_path_secret(Some(FirstPathSecret::new(bad)))
+            )
             .map(|_| ()),
             Err(refused(KeyMaterialError::SecretLength))
         );
@@ -667,10 +621,7 @@ fn unusable_seeds_are_refused() {
             .frame_update(
                 &env,
                 rng,
-                LeafChange {
-                    encryption_key_seed: Some(short()),
-                    ..LeafChange::default()
-                },
+                LeafChange::default().with_encryption_key_seed(Some(short())),
                 WireFormat::PUBLIC_MESSAGE,
                 Vec::new(),
             )
@@ -787,11 +738,9 @@ fn following_an_own_commit_needs_the_right_material() {
         &env,
         rng,
         &mut e1,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(dave.key_package))],
-            force_path: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(dave.key_package))])
+            .with_force_path(false),
     );
     assert_eq!(
         e2.group
@@ -874,11 +823,11 @@ fn a_first_path_secret_sends_a_path() {
     let rng = &mut TestRng::new(12);
     let [_alice, _carol, mut e1, _e2] = group_with_vc(&env, rng);
     let (dave, _) = key_package(&env, rng, "dave");
-    let options = |first_path_secret| CommitOptions {
-        proposals: vec![Proposal::Add(Box::new(dave.key_package.clone()))],
-        force_path: false,
-        first_path_secret,
-        ..CommitOptions::default()
+    let options = |first_path_secret| {
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(dave.key_package.clone()))])
+            .with_force_path(false)
+            .with_first_path_secret(first_path_secret)
     };
     let has_path = |message: &MlsMessage| {
         let MlsMessageBody::PublicMessage(pm) = &message.body else {

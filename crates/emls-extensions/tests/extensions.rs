@@ -212,11 +212,9 @@ impl Member {
         rng: &mut TestRng,
         proposals: Vec<Proposal>,
     ) -> emls::Result<emls::group::CommitOutput> {
-        let options = CommitOptions {
-            proposals,
-            force_path: false,
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default()
+            .with_proposals(proposals)
+            .with_force_path(false);
         let step = self.group.commit(env, rng, options, &NoPsks)?;
         drive(
             step,
@@ -252,15 +250,10 @@ fn key_package_with(
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential(name),
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions,
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential(name), public, MAX_LIFETIME)
+            .with_capabilities(capabilities())
+            .with_leaf_extensions(leaf_extensions)
+            .with_extensions(Extensions::default()),
     )
     .expect("starts");
     let kp = drive(
@@ -318,17 +311,17 @@ fn create_with(
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"ext".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions,
-            extensions,
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"ext".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(leaf_extensions)
+        .with_extensions(extensions)
+        .with_policy(Policy::default()),
     )?;
     let group = drive(
         step,
@@ -575,10 +568,7 @@ fn cached_app_data_updates_commit_in_arrival_order() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                cached_proposal_mode: CachedProposalMode::AllOrError,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_cached_proposal_mode(CachedProposalMode::AllOrError),
             &NoPsks,
         )
         .expect("the whole cached list is valid");
@@ -941,11 +931,13 @@ fn safe_aad_follows_the_group() {
 
     let mut items = SafeAad::default();
     items.0.insert(LOG, b"item".to_vec());
-    let aad = items.to_authenticated_data().expect("encodes");
     let context = emls::messages::GroupContext {
         extensions: Extensions(vec![d.to_extension().expect("encodes")]),
         ..plain.group.state().context().clone()
     };
+    let aad = items
+        .to_authenticated_data(&context.extensions)
+        .expect("encodes");
     assert_eq!(
         SafeAad::for_group(&context, &aad).expect("reads"),
         Some(items)
@@ -953,7 +945,10 @@ fn safe_aad_follows_the_group() {
     let mut stray = SafeAad::default();
     stray.0.insert(ComponentId(0x9999), Vec::new());
     assert_eq!(
-        SafeAad::for_group(&context, &stray.to_authenticated_data().expect("encodes")),
+        SafeAad::for_group(
+            &context,
+            &stray.to_authenticated_data_unchecked().expect("encodes")
+        ),
         Err(emls::Error::Check(emls::error::Check::AddOnRule(
             "a SafeAAD item for a component safe_aad does not list".into()
         )))
@@ -981,15 +976,10 @@ fn last_resort_key_packages_are_marked() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("dora"),
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions(vec![leaf_support(&[], &[]).expect("encodes")]),
-            extensions,
-        },
+        KeyPackageParams::new(SUITE, credential("dora"), public, MAX_LIFETIME)
+            .with_capabilities(capabilities())
+            .with_leaf_extensions(Extensions(vec![leaf_support(&[], &[]).expect("encodes")]))
+            .with_extensions(extensions),
     )
     .expect("starts");
     let kp = drive(
@@ -1296,19 +1286,28 @@ fn safe_aad_is_enforced() {
     }
     refused(send_app(&env, rng, &mut alice, b"anything"));
     refused(alice.commit(&env, rng, Vec::new()));
+    // An item for a component `safe_aad` does not list is a well-framed
+    // SafeAAD, so the framing check passes it. Whether the group wants
+    // it is `ValidationPolicy::allow_unlisted_safe_aad`, which is on by
+    // default; `tests/validation_policy.rs` covers both readings.
+    // `to_authenticated_data` refuses to make one, so this builds it
+    // the unchecked way.
     let mut stray = SafeAad::default();
     stray.0.insert(ComponentId(0x9999), Vec::new());
-    refused(send_app(
+    let _ = send_app(
         &env,
         rng,
         &mut alice,
-        &stray.to_authenticated_data().expect("encodes"),
-    ));
+        &stray.to_authenticated_data_unchecked().expect("encodes"),
+    )
+    .expect("a framed SafeAAD, whatever it lists");
 
     let mut items = SafeAad::default();
     items.0.insert(LOG, b"item".to_vec());
     for aad in [items, SafeAad::default()] {
-        let aad = aad.to_authenticated_data().expect("encodes");
+        let aad = aad
+            .to_authenticated_data(&alice.group.state().context().extensions)
+            .expect("encodes");
         let message = send_app(&env, rng, &mut alice, &aad).expect("a SafeAAD");
         let (received, _) = bob
             .group
@@ -1382,21 +1381,12 @@ fn an_external_joiner_commits_app_data_updates_by_value() {
         rng,
         &info,
         None,
-        ExternalJoinParams {
-            credential: credential("dave"),
-            signature_key: dave_public,
-            capabilities: capabilities(),
-            leaf_extensions: Extensions(vec![leaf_support(&[LOG, STAMP], &[]).expect("encodes")]),
-            resync: None,
-            authenticated_data: Vec::new(),
-            policy: Policy::default(),
-            pending: Vec::new(),
-            proposals: vec![update.clone()],
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-        },
+        ExternalJoinParams::new(credential("dave"), dave_public)
+            .with_capabilities(capabilities())
+            .with_leaf_extensions(Extensions(vec![
+                leaf_support(&[LOG, STAMP], &[]).expect("encodes"),
+            ]))
+            .with_proposals(vec![update.clone()]),
         &NoPsks,
     )
     .expect("the external join accepts the by-value AppDataUpdate");
@@ -1485,23 +1475,20 @@ fn an_external_join_validates_its_by_value_proposals() {
             rng,
             &info,
             None,
-            ExternalJoinParams {
-                credential: credential("dave"),
-                signature_key: dave_public.clone(),
-                capabilities: capabilities(),
-                leaf_extensions: Extensions(vec![
+            ExternalJoinParams::new(credential("dave"), dave_public.clone())
+                .with_capabilities(capabilities())
+                .with_leaf_extensions(Extensions(vec![
                     leaf_support(&[LOG, STAMP], &[]).expect("encodes"),
-                ]),
-                resync: None,
-                authenticated_data: Vec::new(),
-                policy: Policy::default(),
-                pending: Vec::new(),
-                proposals,
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-            },
+                ]))
+                .with_resync(None)
+                .with_authenticated_data(Vec::new())
+                .with_policy(Policy::default())
+                .with_pending(Vec::new())
+                .with_proposals(proposals)
+                .with_psks(Vec::new())
+                .with_encryption_key_seed(None)
+                .with_first_path_secret(None)
+                .with_external_init(None),
             &NoPsks,
         )
     };
@@ -1582,14 +1569,13 @@ fn safe_aad_is_checked_on_every_path() {
         .process(&env, &out.message, &NoPsks)
         .expect("Bob follows");
     let _ = alice.group.merge(out.staged).expect("merges");
-    let safe = SafeAad::default().to_authenticated_data().expect("encodes");
+    let safe = SafeAad::default()
+        .to_authenticated_data(&alice.group.state().context().extensions)
+        .expect("encodes");
 
     // A late message, read with the epoch it was sent in.
     let late = send_app(&plain_env, rng, &mut alice, NOT_SAFE_AAD).expect("no rule to refuse it");
-    let options = CommitOptions {
-        authenticated_data: safe.clone(),
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_authenticated_data(safe.clone());
     let step = alice
         .group
         .commit(&env, rng, options, &NoPsks)
@@ -1679,20 +1665,21 @@ fn safe_aad_is_checked_on_every_path() {
         ),
     };
     let (_, public) = ops().signature_key_pair(rng).expect("key generation");
-    let dave = |authenticated_data: &[u8], pending: Vec<MlsMessage>| ExternalJoinParams {
-        credential: credential("dave"),
-        signature_key: public.clone(),
-        capabilities: capabilities(),
-        leaf_extensions: Extensions(vec![leaf_support(&[LOG], &[]).expect("encodes")]),
-        resync: None,
-        authenticated_data: authenticated_data.to_vec(),
-        policy: Policy::default(),
-        pending,
-        psks: Vec::new(),
-        encryption_key_seed: None,
-        first_path_secret: None,
-        external_init: None,
-        proposals: Vec::new(),
+    let dave = |authenticated_data: &[u8], pending: Vec<MlsMessage>| {
+        ExternalJoinParams::new(credential("dave"), public.clone())
+            .with_capabilities(capabilities())
+            .with_leaf_extensions(Extensions(vec![
+                leaf_support(&[LOG], &[]).expect("encodes"),
+            ]))
+            .with_resync(None)
+            .with_authenticated_data(authenticated_data.to_vec())
+            .with_policy(Policy::default())
+            .with_pending(pending)
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new())
     };
     refused_by_add_on(
         Group::join_external(&env, rng, &info, None, dave(NOT_SAFE_AAD, vec![]), &NoPsks),
@@ -1791,11 +1778,11 @@ fn the_grease_component_helpers_produce_acceptable_values() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![Proposal::Add(Box::new(kp.key_package.clone()))],
-                group_info_extensions: Extensions(vec![info.to_extension().expect("encodes")]),
-                ..CommitOptions::default()
-            },
+            CommitOptions::default()
+                .with_proposals(vec![Proposal::Add(Box::new(kp.key_package.clone()))])
+                .with_group_info_extensions(Extensions(vec![
+                    info.to_extension().expect("encodes"),
+                ])),
             &NoPsks,
         )
         .expect("starts");
@@ -2104,7 +2091,9 @@ fn a_component_id_serves_in_every_place() {
 
     let mut items = SafeAad::default();
     items.0.insert(LOG, b"item".to_vec());
-    let aad = items.to_authenticated_data().expect("encodes");
+    let aad = items
+        .to_authenticated_data(&alice.group.state().context().extensions)
+        .expect("encodes");
     let message = send_app(&env, rng, &mut alice, &aad).expect("a SafeAAD item");
     let _ = bob
         .group
@@ -2263,14 +2252,13 @@ fn a_path_leaf_is_checked_against_the_context_before_the_commit() {
         AppDataOperation::Update(ComponentsList(vec![]).to_bytes().expect("encodes")),
     );
     let commit = |member: &mut Member, rng: &mut TestRng, proposals, drop_support: bool| {
-        let options = CommitOptions {
-            proposals,
-            leaf: drop_support.then(|| emls::group::LeafChange {
-                extensions: Some(Extensions(vec![leaf_support(&[], &[]).expect("encodes")])),
-                ..emls::group::LeafChange::default()
-            }),
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default()
+            .with_proposals(proposals)
+            .with_leaf(drop_support.then(|| {
+                emls::group::LeafChange::default().with_extensions(Some(Extensions(vec![
+                    leaf_support(&[], &[]).expect("encodes"),
+                ])))
+            }));
         let step = member.group.commit(&env, rng, options, &NoPsks)?;
         drive(
             step,
@@ -2345,10 +2333,7 @@ fn a_cached_proposal_the_epoch_check_refuses_is_skipped() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                cached_proposal_mode: CachedProposalMode::AllOrError,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_cached_proposal_mode(CachedProposalMode::AllOrError),
             &NoPsks,
         )
         .map(drop);
@@ -2408,10 +2393,7 @@ fn a_malformed_cached_proposal_fails_an_all_or_error_commit() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                cached_proposal_mode: CachedProposalMode::AllOrError,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_cached_proposal_mode(CachedProposalMode::AllOrError),
             &NoPsks,
         )
         .map(drop);

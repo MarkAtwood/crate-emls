@@ -128,13 +128,10 @@ fn a_leaf_taken_by_another_member_is_verified_with_its_new_key() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Remove(LeafIndex(2)),
-                Proposal::Add(Box::new(dave_kp.key_package.clone())),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Remove(LeafIndex(2)),
+            Proposal::Add(Box::new(dave_kp.key_package.clone())),
+        ]),
     );
     deliver(&env, &mut bob, &c);
     let Some(MlsMessage {
@@ -184,13 +181,12 @@ fn joined(env: &Env<'_>, rng: &mut TestRng, n: usize) -> Vec<common::Member> {
         env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: packages
+        CommitOptions::default().with_proposals(
+            packages
                 .iter()
                 .map(|(kp, _)| Proposal::Add(Box::new(kp.key_package.clone())))
                 .collect(),
-            ..CommitOptions::default()
-        },
+        ),
     );
     let Some(MlsMessage {
         body: MlsMessageBody::Welcome(welcome),

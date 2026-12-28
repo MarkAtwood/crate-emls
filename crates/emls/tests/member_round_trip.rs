@@ -39,17 +39,13 @@ fn three_members() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"round-trip".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: alice_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"round-trip".to_vec(),
+            SUITE,
+            credential("alice"),
+            alice_pub,
+            MAX_LIFETIME,
+        ),
     )
     .unwrap();
     assert!(matches!(step, Step::NeedSignature(..)));
@@ -76,13 +72,10 @@ fn three_members() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Add(Box::new(bob_kp.key_package.clone())),
-                Proposal::Add(Box::new(carol_kp.key_package.clone())),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Add(Box::new(bob_kp.key_package.clone())),
+            Proposal::Add(Box::new(carol_kp.key_package.clone())),
+        ]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("adds produce a Welcome").body else {
         panic!("expected a Welcome")
@@ -171,11 +164,9 @@ fn three_members() {
         &env,
         rng,
         &mut bob,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            padding: Padding::Bytes(8),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_wire_format(WireFormat::PRIVATE_MESSAGE)
+            .with_padding(Padding::Bytes(8)),
     );
     deliver(&env, &mut alice, &m);
     deliver(&env, &mut carol, &m);
@@ -236,17 +227,13 @@ fn stale_commit_and_frame_are_refused() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"stale".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("solo"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"stale".to_vec(),
+            SUITE,
+            credential("solo"),
+            public,
+            MAX_LIFETIME,
+        ),
     )
     .unwrap();
     let mut group = drive(
@@ -315,17 +302,13 @@ fn external_commits() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"external".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: alice_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"external".to_vec(),
+            SUITE,
+            credential("alice"),
+            alice_pub,
+            MAX_LIFETIME,
+        ),
     )
     .unwrap();
     let created = drive(
@@ -354,21 +337,18 @@ fn external_commits() {
                 rng,
                 gi,
                 None,
-                ExternalJoinParams {
-                    credential: credential(name),
-                    signature_key: public,
-                    capabilities: Capabilities::default(),
-                    leaf_extensions: Extensions::default(),
-                    resync,
-                    authenticated_data: vec![],
-                    policy: Policy::default(),
-                    pending: Vec::new(),
-                    psks: Vec::new(),
-                    encryption_key_seed: None,
-                    first_path_secret: None,
-                    external_init: None,
-                    proposals: Vec::new(),
-                },
+                ExternalJoinParams::new(credential(name), public)
+                    .with_capabilities(Capabilities::default())
+                    .with_leaf_extensions(Extensions::default())
+                    .with_resync(resync)
+                    .with_authenticated_data(vec![])
+                    .with_policy(Policy::default())
+                    .with_pending(Vec::new())
+                    .with_psks(Vec::new())
+                    .with_encryption_key_seed(None)
+                    .with_first_path_secret(None)
+                    .with_external_init(None)
+                    .with_proposals(Vec::new()),
                 &NoPsks,
             )
             .unwrap();
@@ -466,17 +446,13 @@ fn external_joiners_check_their_own_epoch() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"one".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: alice_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"one".to_vec(),
+            SUITE,
+            credential("alice"),
+            alice_pub,
+            MAX_LIFETIME,
+        ),
     )
     .unwrap();
     let alice = drive(
@@ -509,21 +485,7 @@ fn external_joiners_check_their_own_epoch() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: credential("bob"),
-            signature_key: bob_pub,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: vec![],
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential("bob"), bob_pub).with_authenticated_data(vec![]),
         &NoPsks,
     )
     .expect("Bob observes the one-member group");
@@ -600,14 +562,12 @@ fn leaf_changes_are_checked_as_successors() {
     let rng = &mut TestRng::new(101);
     let [mut alice, mut bob, mut carol] = common::three(&env, rng);
 
-    let rename = || CommitOptions {
-        leaf: Some(LeafChange {
-            credential: Some(Credential::Basic {
+    let rename = || {
+        CommitOptions::default().with_leaf(Some(LeafChange::default().with_credential(Some(
+            Credential::Basic {
                 identity: b"mallory".to_vec(),
-            }),
-            ..LeafChange::default()
-        }),
-        ..CommitOptions::default()
+            },
+        ))))
     };
     for (env, refusal) in [
         (&env, Check::IdentityChanged),
@@ -683,14 +643,11 @@ fn leaf_changes_are_checked_as_successors() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            leaf: Some(LeafChange {
-                capabilities: Some(capabilities),
-                extensions: Some(leaf_extensions.clone()),
-                ..LeafChange::default()
-            }),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_leaf(Some(
+            LeafChange::default()
+                .with_capabilities(Some(capabilities))
+                .with_extensions(Some(leaf_extensions.clone())),
+        )),
     );
     deliver(&env, &mut bob, &message);
     deliver(&env, &mut carol, &message);
@@ -756,21 +713,9 @@ fn a_resync_must_succeed_the_removed_leaf() {
             rng,
             gi,
             None,
-            ExternalJoinParams {
-                credential: credential(name),
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                leaf_extensions: Extensions::default(),
-                resync: Some(resync),
-                authenticated_data: vec![],
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(credential(name), public)
+                .with_resync(Some(resync))
+                .with_authenticated_data(vec![]),
             &NoPsks,
         )?;
         drive(
@@ -877,10 +822,7 @@ fn a_rejoin_replaces_the_stored_group() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(1))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(1))]),
     );
     assert!(matches!(
         bob.group.process(&env, &removal, &NoPsks),
@@ -894,10 +836,8 @@ fn a_rejoin_replaces_the_stored_group() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(kp.key_package.clone()))]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("a Welcome").body else {
         panic!("a Welcome")
@@ -949,21 +889,7 @@ fn forged_external_commits_are_refused() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: credential("bob"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: vec![],
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential("bob"), public).with_authenticated_data(vec![]),
         &NoPsks,
     )
     .unwrap();
@@ -1059,10 +985,8 @@ fn a_commit_without_receivers_is_flagged() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
     );
     assert!(!out.has_receivers, "only Alice was in the group");
     let MlsMessageBody::Welcome(welcome) = out.welcome.expect("a Welcome").body else {
@@ -1096,10 +1020,7 @@ fn a_commit_without_receivers_is_flagged() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(1))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(1))]),
     );
     assert!(out.has_receivers, "Bob learns he was removed");
     let out = commit_output(&env, rng, &mut alice, CommitOptions::default());
@@ -1129,11 +1050,9 @@ fn a_required_path_is_sent_without_being_forced() {
             &env,
             rng,
             &mut alice,
-            CommitOptions {
-                proposals: vec![proposal],
-                force_path: false,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default()
+                .with_proposals(vec![proposal])
+                .with_force_path(false),
         );
         assert!(matches!(
             deliver(&env, &mut bob, &message),
@@ -1146,11 +1065,9 @@ fn a_required_path_is_sent_without_being_forced() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(dave.key_package))],
-            force_path: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(dave.key_package))])
+            .with_force_path(false),
     );
     deliver(&env, &mut bob, &message);
     agree(&env, &[&alice, &bob]);
@@ -1182,21 +1099,9 @@ fn an_external_joiner_refuses_a_pending_remove() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: credential("dave"),
-            signature_key: dave_pub,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: vec![],
-            policy: Policy::default(),
-            pending: vec![remove],
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential("dave"), dave_pub)
+            .with_authenticated_data(vec![])
+            .with_pending(vec![remove]),
         &NoPsks,
     )
     .err();
@@ -1224,10 +1129,7 @@ fn a_receiver_skips_a_leaf_added_beside_it() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(dave.key_package))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(dave.key_package))]),
     );
     let MlsMessageBody::PublicMessage(pm) = &message.body else {
         panic!("the default commit is a PublicMessage")

@@ -67,21 +67,18 @@ fn group_info(env: &Env<'_>, group: &Group, key: &SignaturePrivateKey) -> GroupI
 
 /// Bob's parameters for an external join, resyncing `resync` if given.
 fn bob(public: &[u8], resync: Option<LeafIndex>) -> ExternalJoinParams {
-    ExternalJoinParams {
-        credential: credential("bob"),
-        signature_key: public.to_vec(),
-        capabilities: Capabilities::default(),
-        leaf_extensions: Extensions::default(),
-        resync,
-        authenticated_data: Vec::new(),
-        policy: Policy::default(),
-        pending: Vec::new(),
-        psks: Vec::new(),
-        encryption_key_seed: None,
-        first_path_secret: None,
-        external_init: None,
-        proposals: Vec::new(),
-    }
+    ExternalJoinParams::new(credential("bob"), public.to_vec())
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_resync(resync)
+        .with_authenticated_data(Vec::new())
+        .with_policy(Policy::default())
+        .with_pending(Vec::new())
+        .with_psks(Vec::new())
+        .with_encryption_key_seed(None)
+        .with_first_path_secret(None)
+        .with_external_init(None)
+        .with_proposals(Vec::new())
 }
 
 /// Bob's external join is not stored until he stores it; joining the
@@ -112,17 +109,13 @@ fn an_external_join_is_stored_once_accepted_and_never_twice() {
     let mut alice = now(alice_driver.create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"external".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: alice_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"external".to_vec(),
+            SUITE,
+            credential("alice"),
+            alice_pub,
+            MAX_LIFETIME,
+        ),
         &alice_signer,
     ))
     .expect("creates");

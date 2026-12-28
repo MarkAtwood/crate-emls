@@ -110,10 +110,7 @@ fn new_member_proposals_need_the_policy() {
     for member in [&mut alice, &mut bob] {
         let changes = member
             .group
-            .set_policy(Policy {
-                new_member_proposals: true,
-                ..Policy::default()
-            })
+            .set_policy(Policy::default().with_new_member_proposals(true))
             .expect("sets");
         member.persist(&changes, env.registry);
     }
@@ -141,10 +138,7 @@ fn the_cache_is_bounded() {
     let [mut alice, mut bob, mut carol] = three(&env, rng);
     let changes = alice
         .group
-        .set_policy(Policy {
-            max_cached_proposals: 1,
-            ..Policy::default()
-        })
+        .set_policy(Policy::default().with_max_cached_proposals(1))
         .expect("sets");
     alice.persist(&changes, env.registry);
     let first = propose(&env, rng, &mut bob, Proposal::Remove(LeafIndex(2)));
@@ -176,10 +170,7 @@ fn own_proposals_count_against_the_cache() {
     let [mut alice, mut bob, _carol] = three(&env, rng);
     let changes = alice
         .group
-        .set_policy(Policy {
-            max_cached_proposals: 1,
-            ..Policy::default()
-        })
+        .set_policy(Policy::default().with_max_cached_proposals(1))
         .expect("sets");
     alice.persist(&changes, env.registry);
     let framed = alice
@@ -236,10 +227,7 @@ fn with_external_sender(env: &Env<'_>, rng: &mut TestRng) -> (Member, SignatureP
         env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob.key_package))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(bob.key_package))]),
     );
     (alice, sig)
 }
@@ -333,10 +321,7 @@ fn external_senders_with_an_add_on_credential_are_decoded() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob.key_package))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(bob.key_package))]),
     );
     let external = Sender::External(0);
     let remove = signed_public(
@@ -364,10 +349,7 @@ fn new_member_senders_send_only_their_content_type() {
     let [mut alice, _, _] = three(&env, rng);
     let changes = alice
         .group
-        .set_policy(Policy {
-            new_member_proposals: true,
-            ..Policy::default()
-        })
+        .set_policy(Policy::default().with_new_member_proposals(true))
         .expect("sets");
     alice.persist(&changes, env.registry);
     let (kp, sig) = key_package(&env, rng, "mallory");

@@ -62,10 +62,7 @@ const FOREVER: Lifetime = Lifetime {
 /// total leaf lifetime is not bounded (RFC 9420 §7.2), since the peer's
 /// leaves, like [`FOREVER`], never expire.
 fn policy() -> Policy {
-    Policy {
-        max_leaf_lifetime: u64::MAX,
-        ..Policy::default()
-    }
+    Policy::default().with_max_leaf_lifetime(u64::MAX)
 }
 
 /// The jars the driver runs on, as `scripts/fetch-test-vectors.sh` names
@@ -359,17 +356,17 @@ impl Emls {
         let step = Group::create(
             env,
             rng,
-            CreateParams {
-                group_id: group_id.to_vec(),
-                cipher_suite: SUITE,
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: self.capabilities.clone(),
-                lifetime: FOREVER,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-                policy: policy(),
-            },
+            CreateParams::new(
+                group_id.to_vec(),
+                SUITE,
+                self.credential(),
+                self.public.clone(),
+                FOREVER,
+            )
+            .with_capabilities(self.capabilities.clone())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default())
+            .with_policy(policy()),
         )
         .expect("group creation starts");
         self.group = Some(
@@ -384,15 +381,10 @@ impl Emls {
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: self.capabilities.clone(),
-                lifetime: FOREVER,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, self.credential(), self.public.clone(), FOREVER)
+                .with_capabilities(self.capabilities.clone())
+                .with_leaf_extensions(Extensions::default())
+                .with_extensions(Extensions::default()),
         )
         .expect("KeyPackage creation starts");
         let kp = drive(step, env, rng, &self.signer()).expect("emls creates a KeyPackage");
@@ -580,10 +572,7 @@ fn emls_creates_mlskmp_joins() {
         let (commit, welcome) = alice.commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![key_package(&kp[0])],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![key_package(&kp[0])]),
         );
         if name == "carol" {
             assert_eq!(kmp.ask_with("handle", "bob", &commit), ["commit", "2"]);
@@ -623,10 +612,7 @@ fn emls_creates_mlskmp_joins() {
     let (c, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
     );
     kmp.ask_with("handle", "bob", &c);
     kmp.ask_with("handle", "carol", &c);
@@ -635,10 +621,7 @@ fn emls_creates_mlskmp_joins() {
     let (c, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(2))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(2))]),
     );
     kmp.ask_with("handle", "bob", &c);
     assert_eq!(kmp.ask_with("handle", "carol", &c), ["removed"]);
@@ -671,10 +654,7 @@ fn mlskmp_creates_emls_joins() {
     let (c, w) = bob.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![key_package(&carol_kp[0])],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![key_package(&carol_kp[0])]),
     );
     kmp.ask_with("handle", "alice", &c);
     kmp.ask_with("join", "carol", &w.expect("an Add yields a Welcome"));
@@ -804,21 +784,18 @@ fn external_joins_both_ways() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: bob.credential(),
-            signature_key: bob.public.clone(),
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: vec![],
-            policy: policy(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(bob.credential(), bob.public.clone())
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(None)
+            .with_authenticated_data(vec![])
+            .with_policy(policy())
+            .with_pending(Vec::new())
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         &NoPsks,
     )
     .expect("the external join starts");
@@ -1003,10 +980,7 @@ fn psk_commit_removing_carol(seed: u64) -> PskRemoval {
         let (commit, welcome) = alice.commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![key_package(&kp[0])],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![key_package(&kp[0])]),
         );
         if name == "carol" {
             kmp.ask_with("handle", "bob", &commit);
@@ -1022,16 +996,13 @@ fn psk_commit_removing_carol(seed: u64) -> PskRemoval {
     let (commit, _) = alice.commit_with_psks(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Remove(LeafIndex(2)),
-                Proposal::Psk(PreSharedKeyId {
-                    psk: Psk::External { psk_id },
-                    psk_nonce: vec![7; 32],
-                }),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Remove(LeafIndex(2)),
+            Proposal::Psk(PreSharedKeyId {
+                psk: Psk::External { psk_id },
+                psk_nonce: vec![7; 32],
+            }),
+        ]),
         &psks,
     );
     PskRemoval {
@@ -1406,21 +1377,18 @@ fn mlskmp_accepts_external_commit_with_self_remove() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: dave.credential(),
-            signature_key: dave.public.clone(),
-            capabilities: dave.capabilities.clone(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: vec![],
-            policy: policy(),
-            pending: vec![message_in(&registry, &self_remove[0])],
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(dave.credential(), dave.public.clone())
+            .with_capabilities(dave.capabilities.clone())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(None)
+            .with_authenticated_data(vec![])
+            .with_policy(policy())
+            .with_pending(vec![message_in(&registry, &self_remove[0])])
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         &NoPsks,
     )
     .expect("the external join starts");

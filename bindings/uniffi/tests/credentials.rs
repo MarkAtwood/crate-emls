@@ -1008,27 +1008,25 @@ impl CoreCreator {
         let step = CoreGroup::create(
             &env,
             &mut OsRandom,
-            CreateParams {
-                group_id: b"group".to_vec(),
-                cipher_suite: suite,
+            CreateParams::new(
+                b"group".to_vec(),
+                suite,
                 credential,
-                signature_key: creator.signer.signature_key(),
-                capabilities: Capabilities {
-                    credentials: vec![CredentialType::X509],
-                    ..Capabilities::default()
-                },
-                lifetime: emls::messages::Lifetime {
+                creator.signer.signature_key(),
+                emls::messages::Lifetime {
                     not_before: NOW - 3600,
                     not_after: NOW + 30 * 86_400,
                 },
-                leaf_extensions: Extensions::default(),
-                extensions: if senders.is_empty() {
-                    Extensions::default()
-                } else {
-                    senders_extension(senders)
-                },
-                policy: emls::state::Policy::default(),
-            },
+            )
+            .with_capabilities(Capabilities {
+                credentials: vec![CredentialType::X509],
+                ..Capabilities::default()
+            })
+            .with_extensions(if senders.is_empty() {
+                Extensions::default()
+            } else {
+                senders_extension(senders)
+            }),
         )
         .expect("an empty registry accepts any group parameters");
         let group = drive_core(step, &env, &key)
@@ -1050,10 +1048,7 @@ impl CoreCreator {
             .commit(
                 &env,
                 &mut OsRandom,
-                CoreCommitOptions {
-                    proposals,
-                    ..CoreCommitOptions::default()
-                },
+                CoreCommitOptions::default().with_proposals(proposals),
                 &NoPsks,
             )
             .expect("the tests commit only proposals valid in the group");

@@ -107,10 +107,8 @@ fn a_welcome_joiner_checks_parent_hashes() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(dave_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(dave_kp.key_package.clone()))]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("an Add produces a Welcome").body else {
         panic!("expected a Welcome")
@@ -182,21 +180,7 @@ fn external_joiners_and_hubs_check_parent_hashes() {
             rng,
             gi,
             None,
-            ExternalJoinParams {
-                credential: credential("dave"),
-                signature_key: public.clone(),
-                capabilities: Capabilities::default(),
-                leaf_extensions: Extensions::default(),
-                resync: None,
-                authenticated_data: Vec::new(),
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(credential("dave"), public.clone()),
             &NoPsks,
         )
         .map(|_| ())
@@ -253,20 +237,18 @@ fn joiners_check_leaves_against_required_capabilities() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"required".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: capabilities.clone(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions(vec![Extension {
-                extension_type: ExtensionType::REQUIRED_CAPABILITIES,
-                extension_data: required.to_bytes().expect("encodes"),
-            }]),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"required".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities.clone())
+        .with_extensions(Extensions(vec![Extension {
+            extension_type: ExtensionType::REQUIRED_CAPABILITIES,
+            extension_data: required.to_bytes().expect("encodes"),
+        }])),
     )
     .expect("creation starts");
     let alice = drive(step, &env, rng, &signer)
@@ -289,21 +271,8 @@ fn joiners_check_leaves_against_required_capabilities() {
             rng,
             gi,
             None,
-            ExternalJoinParams {
-                credential: credential("dave"),
-                signature_key: joiner.clone(),
-                capabilities: capabilities.clone(),
-                leaf_extensions: Extensions::default(),
-                resync: None,
-                authenticated_data: Vec::new(),
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(credential("dave"), joiner.clone())
+                .with_capabilities(capabilities.clone()),
             &NoPsks,
         )
         .map(|_| ())
@@ -365,21 +334,16 @@ fn a_chain_through_a_blank_node_needs_its_unmerged_leaves() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(1))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(1))]),
     );
     let (dave, _) = key_package(&env, rng, "dave");
     commit(
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(dave.key_package))],
-            force_path: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(dave.key_package))])
+            .with_force_path(false),
     );
     let tree = alice.group.state().tree();
     assert!(tree.parent(NodeIndex(1)).is_none(), "node 1 is blank");
@@ -410,21 +374,7 @@ fn a_chain_through_a_blank_node_needs_its_unmerged_leaves() {
             rng,
             gi,
             None,
-            ExternalJoinParams {
-                credential: credential("erin"),
-                signature_key: public.clone(),
-                capabilities: Capabilities::default(),
-                leaf_extensions: Extensions::default(),
-                resync: None,
-                authenticated_data: Vec::new(),
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(credential("erin"), public.clone()),
             &NoPsks,
         )
         .map(|_| ())

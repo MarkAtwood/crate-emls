@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use emls::Env;
 use emls::group::{CommitOptions, ExternalJoinParams, Group, JoinInput, LeafChange, NoPsks};
 use emls::hub::HubGroup;
-use emls::messages::{Capabilities, Extensions, LeafNode, MlsMessageBody, Proposal, WireFormat};
+use emls::messages::{Extensions, LeafNode, MlsMessageBody, Proposal, WireFormat};
 use emls::registry::Committer;
 use emls::registry::{EpochCheck, EpochSource, ExtensionHandler, LeafCheck, LeafOrigin, Registry};
 use emls::state::Policy;
@@ -146,10 +146,8 @@ fn each_leaf_check_names_its_origin_and_time() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
     );
     assert_checked(
         &[LeafOrigin::Add, LeafOrigin::Commit],
@@ -246,28 +244,17 @@ fn each_leaf_check_names_its_origin_and_time() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: credential("bob"),
-            signature_key: bob
-                .group
+        ExternalJoinParams::new(
+            credential("bob"),
+            bob.group
                 .state()
                 .tree()
                 .leaf(LeafIndex(1))
                 .expect("Bob's leaf")
                 .signature_key
                 .clone(),
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: Some(LeafIndex(1)),
-            authenticated_data: Vec::new(),
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        )
+        .with_resync(Some(LeafIndex(1))),
         &NoPsks,
     )
     .expect("the join starts");
@@ -409,10 +396,8 @@ fn each_epoch_check_has_the_callers_time() {
         &at(2_003),
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
     );
     assert_eq!(
         EPOCH_CLOCK.take(),
@@ -448,11 +433,9 @@ fn each_epoch_check_has_the_callers_time() {
         &at(2_006),
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(carol_kp.key_package))],
-            force_path: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(carol_kp.key_package))])
+            .with_force_path(false),
     );
     assert_eq!(
         EPOCH_CLOCK.take(),
@@ -478,21 +461,7 @@ fn each_epoch_check_has_the_callers_time() {
         rng,
         &gi,
         None,
-        ExternalJoinParams {
-            credential: credential("dave"),
-            signature_key: dave_pub,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: Vec::new(),
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential("dave"), dave_pub),
         &NoPsks,
     )
     .expect("the join starts");

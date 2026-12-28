@@ -69,21 +69,18 @@ fn join(
         rng,
         gi,
         None,
-        ExternalJoinParams {
-            credential: credential(name),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync,
-            authenticated_data: Vec::new(),
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks,
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential(name), public)
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(resync)
+            .with_authenticated_data(Vec::new())
+            .with_policy(Policy::default())
+            .with_pending(Vec::new())
+            .with_psks(psks)
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         store,
     )?;
     let joined = drive(
@@ -314,14 +311,11 @@ fn a_welcome_lists_the_commits_psks_in_order() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![
-                    Proposal::Psk(ids[0].clone()),
-                    Proposal::Psk(ids[1].clone()),
-                    Proposal::Add(Box::new(dave_kp.key_package.clone())),
-                ],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![
+                Proposal::Psk(ids[0].clone()),
+                Proposal::Psk(ids[1].clone()),
+                Proposal::Add(Box::new(dave_kp.key_package.clone())),
+            ]),
             &store,
         )
         .expect("the commit starts with both PSKs at hand");

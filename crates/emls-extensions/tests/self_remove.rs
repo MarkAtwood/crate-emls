@@ -106,11 +106,9 @@ impl Member {
         proposals: Vec<Proposal>,
         include_cached: bool,
     ) -> emls::Result<emls::group::CommitOutput> {
-        let options = CommitOptions {
-            proposals,
-            include_cached,
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default()
+            .with_proposals(proposals)
+            .with_include_cached(include_cached);
         let step = self.group.commit(env, rng, options, &NoPsks)?;
         let out = drive(
             step,
@@ -144,17 +142,17 @@ fn group_with(
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"self-remove".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: capabilities(true),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions,
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"self-remove".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities(true))
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(extensions)
+        .with_policy(Policy::default()),
     )
     .expect("starts");
     let group = drive(
@@ -176,15 +174,8 @@ fn group_with(
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: credential(name),
-                signature_key: public,
-                capabilities: capabilities(!without.contains(name)),
-                lifetime: MAX_LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, credential(name), public, MAX_LIFETIME)
+                .with_capabilities(capabilities(!without.contains(name))),
         )
         .expect("starts");
         let kp = drive(
@@ -610,21 +601,18 @@ fn join_external(
         rng,
         group_info,
         None,
-        ExternalJoinParams {
-            credential: credential("dave"),
-            signature_key: public,
-            capabilities: capabilities(true),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: vec![],
-            policy: Policy::default(),
-            pending,
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential("dave"), public)
+            .with_capabilities(capabilities(true))
+            .with_leaf_extensions(Extensions::default())
+            .with_resync(None)
+            .with_authenticated_data(vec![])
+            .with_policy(Policy::default())
+            .with_pending(pending)
+            .with_psks(Vec::new())
+            .with_encryption_key_seed(None)
+            .with_first_path_secret(None)
+            .with_external_init(None)
+            .with_proposals(Vec::new()),
         &NoPsks,
     )?;
     drive(
@@ -796,10 +784,7 @@ fn a_self_remove_commit_without_a_path_is_refused() {
         .commit(
             &lax_env,
             rng,
-            CommitOptions {
-                force_path: false,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_force_path(false),
             &NoPsks,
         )
         .expect("starts");
@@ -855,15 +840,8 @@ fn a_self_remove_is_applied_before_adds() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("dave"),
-            signature_key: dave_public,
-            capabilities: capabilities(true),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("dave"), dave_public, MAX_LIFETIME)
+            .with_capabilities(capabilities(true)),
     )
     .expect("starts");
     let dave = drive(

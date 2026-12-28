@@ -97,10 +97,7 @@ fn send_rotating_update(
         inner: &Keyring { signers: &signers },
         keys: RefCell::new(Vec::new()),
     };
-    let change = LeafChange {
-        signature_key: Some(new.to_vec()),
-        ..LeafChange::default()
-    };
+    let change = LeafChange::default().with_signature_key(Some(new.to_vec()));
     let step = member
         .group
         .frame_update(env, rng, change, WireFormat::PRIVATE_MESSAGE, Vec::new())
@@ -266,14 +263,11 @@ fn a_commit_rotates_the_signature_key() {
     )
     .expect("the hub follows");
 
-    let options = CommitOptions {
-        proposals: vec![Proposal::Add(Box::new(dave_kp.key_package.clone()))],
-        leaf: Some(LeafChange {
-            signature_key: Some(new.clone()),
-            ..LeafChange::default()
-        }),
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default()
+        .with_proposals(vec![Proposal::Add(Box::new(dave_kp.key_package.clone()))])
+        .with_leaf(Some(
+            LeafChange::default().with_signature_key(Some(new.clone())),
+        ));
     let old_signer = KeySigner {
         ops: ops(),
         key: &bob.sig,
@@ -374,12 +368,10 @@ fn a_rotation_needs_both_keys() {
     let [_alice, bob, _carol] = three(&env, rng);
     let old = own_signature_key(&bob);
     let (new_sig, new) = ops().signature_key_pair(rng).expect("key generation");
-    let rotate = || CommitOptions {
-        leaf: Some(LeafChange {
-            signature_key: Some(new.clone()),
-            ..LeafChange::default()
-        }),
-        ..CommitOptions::default()
+    let rotate = || {
+        CommitOptions::default().with_leaf(Some(
+            LeafChange::default().with_signature_key(Some(new.clone())),
+        ))
     };
     let old_signer = KeySigner {
         ops: ops(),
@@ -424,10 +416,7 @@ fn a_rotation_to_another_members_key_is_refused() {
     let env = env(&registry);
     let rng = &mut TestRng::new(683);
     let [alice, bob, _carol] = three(&env, rng);
-    let taken = || LeafChange {
-        signature_key: Some(own_signature_key(&alice)),
-        ..LeafChange::default()
-    };
+    let taken = || LeafChange::default().with_signature_key(Some(own_signature_key(&alice)));
     let duplicate = Error::Tree(TreeError::DuplicateSignatureKey(emls::tree::LeafIndex(0)));
     assert_eq!(
         bob.group
@@ -435,10 +424,7 @@ fn a_rotation_to_another_members_key_is_refused() {
             .unwrap_err(),
         duplicate
     );
-    let options = CommitOptions {
-        leaf: Some(taken()),
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_leaf(Some(taken()));
     assert_eq!(
         bob.group.commit(&env, rng, options, &NoPsks).unwrap_err(),
         duplicate
@@ -465,14 +451,11 @@ fn a_rotation_keeps_the_identity_rule() {
     };
     let signers: [(&[u8], &dyn Signer); 2] = [(&old, &old_signer), (&new, &new_signer)];
     let keyring = Keyring { signers: &signers };
-    let options = CommitOptions {
-        leaf: Some(LeafChange {
-            signature_key: Some(new.clone()),
-            credential: Some(credential("mallory")),
-            ..LeafChange::default()
-        }),
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_leaf(Some(
+        LeafChange::default()
+            .with_signature_key(Some(new.clone()))
+            .with_credential(Some(credential("mallory"))),
+    ));
     let step = bob
         .group
         .commit(&env, rng, options, &NoPsks)
@@ -486,11 +469,9 @@ fn a_rotation_keeps_the_identity_rule() {
         .frame_update(
             &env,
             rng,
-            LeafChange {
-                signature_key: Some(new.clone()),
-                credential: Some(credential("mallory")),
-                ..LeafChange::default()
-            },
+            LeafChange::default()
+                .with_signature_key(Some(new.clone()))
+                .with_credential(Some(credential("mallory"))),
             WireFormat::PUBLIC_MESSAGE,
             Vec::new(),
         )

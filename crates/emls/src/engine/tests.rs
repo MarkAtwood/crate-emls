@@ -234,6 +234,7 @@ fn group(rng: &mut TestRng, n: u8, proposals: &[ProposalType]) -> (GroupState, V
             confirmation_tag: alloc::vec![4; 32],
             policy: Policy::default(),
             reinit: None,
+            forgotten: false,
         },
         tree,
         private: Some(crate::treekem::PrivateTree::new(

@@ -30,7 +30,7 @@ authentication services.
 |---|---|
 | `emls-codec` | Parses every byte that arrives from the network or the store |
 | `emls-crypto` | Defines the traits through which all cryptography and randomness enter; holds the zeroizing secret types (`src/secret.rs`) |
-| `emls-crypto-rustcrypto` | The one backend shipped: the seven RFC 9420 suites, 0x0001 to 0x0007 (0x0004 and 0x0006, X448 and Ed448, on RustCrypto prerelease crates, with the default `curve448` feature), and with the default `pq` feature the eleven suites of draft-ietf-mls-pq-ciphersuites-08 |
+| `emls-crypto-rustcrypto` | The one backend shipped: the seven RFC 9420 suites, 0x0001 to 0x0007 (0x0004 and 0x0006, X448 and Ed448, on RustCrypto prerelease crates, with the default `curve448` feature), and with the default `pq` feature the eleven suites of draft-ietf-mls-pq-ciphersuites-09 |
 | `emls` | The protocol core: framing, ratchet tree, TreeKEM, key schedule, secret tree, the validation engine (`src/engine.rs`), the member (`Group`) and hub (`HubGroup`) roles |
 | `emls-driver` | Optional; turns the core’s `Changes` into one atomic `Store::write` per operation and orders writes before sends |
 
@@ -276,6 +276,7 @@ MLS protects confidentiality and integrity against the delivery service
 |---|---|---|
 | Modify a message | Refused, no effect | AEAD, membership tag and signature; MAC tags compared with `subtle` (`protect.rs`, `welcome.rs`). `corruption.rs` property test: any changed byte of a valid message is refused and the member is unchanged |
 | Replay an application message | Refused | A used generation’s key is erased: `SecretTreeError::GenerationConsumed`. `secret_tree.rs` `lookup_is_transactional_and_keys_are_single_use`; `late_messages.rs` `late_application_message_is_decrypted_once` |
+| Feed a member a message that names its own leaf | Reported as the member’s own copy, no effect | Its key was consumed when it was sent, so nothing is decrypted or verified and the group does not change: `Received::OwnMessage`. Every member of the epoch can read and write the sender data, so this is not evidence of what the member sent. `own_message.rs` |
 | Replay a proposal in its epoch | Idempotent | Cached by reference; cache cleared every epoch (`ordering-emls.md`) |
 | Replay a commit, or a handshake from another epoch | Refused and classified | `Check::FutureEpoch`, `PastEpoch`, `DuplicateCommit`, `ConflictingCommit`; `epoch_order.rs` `messages_from_other_epochs_are_classified`; `late_messages.rs` `late_handshake_is_refused` |
 | Replay a Welcome | The driver refuses to overwrite a stored group (`DriverError::AlreadyExists`, `driver.rs`); with the core alone the caller must check | The KeyPackage was deleted after the first join (§3.3) |
@@ -409,6 +410,23 @@ a past one, without its `init_secret`, its `external_secret` or the
 member's private keys. Only
 the member's own former group is accepted: the same group ID and suite,
 earlier epochs, and the old leaf gone from the new tree.
+
+A member that is leaving can bring forward secrecy forward to the
+moment the leave is agreed rather than the moment it is committed:
+`Group::forget_later_epochs` erases the current epoch's `init_secret`
+and `external_secret` and every private key the member holds (its
+leaf's, its direct path's, and the leaf keys of Updates it has
+proposed). The epoch's message secrets stay, so the member still reads
+and writes the epoch it is in and can still check the membership tag of
+the PublicMessage commit that removes it, which emls reports as
+`Received::Removed` without deriving the next epoch. Without those two
+secrets and those keys, no commit — with a path, without one, or
+external — yields the next epoch's `joiner_secret` (§8, §12.4,
+§8.3). It cannot be undone: a group rebuilt from the written parts has
+forgotten too (`forget_later_epochs.rs`), and every operation that
+would reach another epoch then fails with `Error::Forgotten`. A
+compromise after the call therefore learns nothing about the epochs the
+group goes on to.
 
 The current epoch’s `init_secret` is kept only for the current epoch
 (`EpochKeys::init_secret`), and so is its `external_secret`: with a past
@@ -639,12 +657,33 @@ add-ons whose verifiers the caller supplies.
 ### 5.7 Post-quantum security
 
 `emls-crypto-rustcrypto` with the default `pq` feature implements the
-eleven suites of draft-ietf-mls-pq-ciphersuites-08: 0x0010 to 0x0017 and
+eleven suites of draft-ietf-mls-pq-ciphersuites-09: 0x0010 to 0x0017 and
 0x0020 to 0x0022 (X-Wing, ML-KEM, ML-KEM/ECDH hybrids, and ML-DSA-44, -65
-and -87 signatures). They follow an Internet-Draft, not an RFC: the code
-points and the key derivation (draft-ietf-hpke-pq `LabeledDerive`) may
-change, and OpenMLS 0.9.2 and ts-mls 2.0.0 derive PQ keys differently, so
-they cannot share a PQ group with emls as specified (`interop/README.md`).
+and -87 signatures). They follow an Internet-Draft, not an RFC, but the
+two halves of that are no longer equally unsettled. Checked 2026-12-25.
+
+The code points are settled. IANA review reached “IANA OK - Actions
+Needed” on 2026-12-23, with expert review OK; the eleven values are
+identical in -08 and -09 and all marked recommended; OpenMLS 0.10 and
+mls-rs already ship them, and `interop/openmls010` checks them against
+emls’s. The draft is at “IESG Evaluation - Defer”, on the 2027-01-07
+telechat, with one DISCUSS open (Mohamed Boucadair, 2026-12-14, asking
+for an Operational Considerations section). Code points are not
+reassigned at that stage.
+
+The key derivation is the live risk, and this draft does not define it.
+`DeriveKeyPair` does not appear in -09; its section 2 defers the KEMs to
+draft-ietf-hpke-pq. That is a normative reference, so it gates both the
+bytes on the wire and the date this draft can become an RFC. It is at
+-05 (6 July 2026), a plain hpke working-group document: no shepherd, no
+responsible AD, no ballot, IESG state “I-D Exists”, expiring
+2027-01-07. Its seed length already moved from 32 to 64 bytes between
+-03 and -05, and labelled versus unlabelled SHAKE256 is the difference
+that split emls from OpenMLS 0.9.2’s hpke-rs 0.7 (openmls#2282);
+ts-mls 2.0.0 still derives the older way, so it cannot share a PQ group
+with emls (`interop/README.md`). Treat a PQ group’s wire bytes as
+subject to change until draft-ietf-hpke-pq settles.
+
 The hybrid and pure ML-KEM suites with classical signatures protect
 confidentiality against a future quantum adversary but not authentication.
 The underlying crates (`ml-kem`, `ml-dsa`, `x-wing`) are young releases.

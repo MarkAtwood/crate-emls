@@ -400,10 +400,7 @@ fn group_context_extensions_with_a_custom_extension() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![mls_rs_add(&plain)],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_proposals(vec![mls_rs_add(&plain)]),
             &emls::group::NoPsks,
         )
         .is_err();
@@ -524,10 +521,7 @@ fn custom_proposals_both_ways() {
         .join_group(None, &to_mls_rs(&welcome.expect("a Welcome")), mls_rs_now())
         .expect("joins");
     agree(&[&alice, &bob_group]);
-    let pathless = || CommitOptions {
-        force_path: false,
-        ..CommitOptions::default()
-    };
+    let pathless = || CommitOptions::default().with_force_path(false);
 
     // mls-rs proposes; emls commits by reference without a path.
     let proposal = bob_group
@@ -559,10 +553,7 @@ fn custom_proposals_both_ways() {
     let (commit, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            proposals: vec![note(NOTE, b"by value")],
-            ..pathless()
-        },
+        pathless().with_proposals(vec![note(NOTE, b"by value")]),
     );
     assert!(!has_path(&commit));
     mls_rs_receive(&mut bob_group, &commit);
@@ -610,10 +601,8 @@ fn updates_and_leaf_changes_cross_sides() {
         (WireFormat::PUBLIC_MESSAGE, LeafChange::default()),
         (
             WireFormat::PRIVATE_MESSAGE,
-            LeafChange {
-                extensions: Some(Extensions(vec![extension(LEAF_EXTENSION, b"emls")])),
-                ..LeafChange::default()
-            },
+            LeafChange::default()
+                .with_extensions(Some(Extensions(vec![extension(LEAF_EXTENSION, b"emls")]))),
         ),
     ] {
         let update = alice.propose_update(&env, rng, change, wire_format);
@@ -667,13 +656,9 @@ fn updates_and_leaf_changes_cross_sides() {
     let (commit, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            leaf: Some(LeafChange {
-                extensions: Some(Extensions::default()),
-                ..LeafChange::default()
-            }),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_leaf(Some(
+            LeafChange::default().with_extensions(Some(Extensions::default())),
+        )),
     );
     mls_rs_receive(&mut bob_group, &commit);
     agree(&[&alice, &bob_group]);

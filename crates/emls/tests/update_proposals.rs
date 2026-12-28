@@ -77,10 +77,7 @@ fn a_committed_update_gives_the_member_its_new_leaf() {
     let rng = &mut TestRng::new(101);
     let [mut alice, mut bob, mut carol] = three(&env, rng);
     let before = own_key(&bob, LeafIndex(1));
-    let change = LeafChange {
-        credential: Some(credential("bob@2")),
-        ..LeafChange::default()
-    };
+    let change = LeafChange::default().with_credential(Some(credential("bob@2")));
     let update = send_update(&env, rng, &mut bob, change, WireFormat::PUBLIC_MESSAGE)
         .expect("Bob sends an Update");
     assert!(bob.store.contains_key(&PartKey::PendingUpdate));
@@ -151,10 +148,7 @@ fn an_update_may_not_rename_by_default() {
     };
     let rng = &mut TestRng::new(104);
     let [mut alice, mut bob, mut carol] = three(&env, rng);
-    let rename = || LeafChange {
-        credential: Some(credential("mallory")),
-        ..LeafChange::default()
-    };
+    let rename = || LeafChange::default().with_credential(Some(credential("mallory")));
 
     assert_eq!(
         send_update(&env, rng, &mut bob, rename(), WireFormat::PUBLIC_MESSAGE).unwrap_err(),
@@ -287,10 +281,7 @@ fn an_invalid_leaf_is_not_sent() {
         .clone();
     capabilities.cipher_suites.clear();
     let before = common::copy(&env, &bob.group);
-    let change = LeafChange {
-        capabilities: Some(capabilities),
-        ..LeafChange::default()
-    };
+    let change = LeafChange::default().with_capabilities(Some(capabilities));
     assert!(matches!(
         send_update(&env, rng, &mut bob, change, WireFormat::PUBLIC_MESSAGE),
         Err(emls::Error::Tree(emls::tree::TreeError::Capability(

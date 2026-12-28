@@ -454,17 +454,17 @@ impl Emls {
         let step = Group::create(
             env,
             rng,
-            CreateParams {
-                group_id: group_id.to_vec(),
-                cipher_suite: self.suite,
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: self.capabilities.clone(),
-                lifetime: self.lifetime,
-                leaf_extensions: self.leaf_extensions.clone(),
-                extensions,
-                policy: self.policy,
-            },
+            CreateParams::new(
+                group_id.to_vec(),
+                self.suite,
+                self.credential(),
+                self.public.clone(),
+                self.lifetime,
+            )
+            .with_capabilities(self.capabilities.clone())
+            .with_leaf_extensions(self.leaf_extensions.clone())
+            .with_extensions(extensions)
+            .with_policy(self.policy),
         )
         .expect("starts");
         self.group = Some(
@@ -489,15 +489,15 @@ impl Emls {
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: self.suite,
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: self.capabilities.clone(),
-                lifetime: self.lifetime,
-                leaf_extensions: self.leaf_extensions.clone(),
-                extensions,
-            },
+            KeyPackageParams::new(
+                self.suite,
+                self.credential(),
+                self.public.clone(),
+                self.lifetime,
+            )
+            .with_capabilities(self.capabilities.clone())
+            .with_leaf_extensions(self.leaf_extensions.clone())
+            .with_extensions(extensions),
         )
         .expect("starts");
         drive(step, env, rng, &self.signer()).expect("creates a KeyPackage")
@@ -569,21 +569,18 @@ impl Emls {
             rng,
             gi,
             None,
-            ExternalJoinParams {
-                credential: self.credential(),
-                signature_key: self.public.clone(),
-                capabilities: self.capabilities.clone(),
-                leaf_extensions: self.leaf_extensions.clone(),
-                resync: resync.map(LeafIndex),
-                authenticated_data: vec![],
-                policy: self.policy,
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(self.credential(), self.public.clone())
+                .with_capabilities(self.capabilities.clone())
+                .with_leaf_extensions(self.leaf_extensions.clone())
+                .with_resync(resync.map(LeafIndex))
+                .with_authenticated_data(vec![])
+                .with_policy(self.policy)
+                .with_pending(Vec::new())
+                .with_psks(Vec::new())
+                .with_encryption_key_seed(None)
+                .with_first_path_secret(None)
+                .with_external_init(None)
+                .with_proposals(Vec::new()),
             &self.psks,
         )
         .expect("starts");
@@ -662,14 +659,7 @@ impl Emls {
         rng: &mut TestRng,
         proposals: Vec<Proposal>,
     ) -> (MlsMessage, Option<MlsMessage>) {
-        self.commit(
-            env,
-            rng,
-            CommitOptions {
-                proposals,
-                ..CommitOptions::default()
-            },
-        )
+        self.commit(env, rng, CommitOptions::default().with_proposals(proposals))
     }
 
     /// Encrypts application data.
@@ -774,10 +764,7 @@ impl Emls {
             .frame_update(
                 env,
                 rng,
-                LeafChange {
-                    signature_key: Some(new_public.clone()),
-                    ..LeafChange::default()
-                },
+                LeafChange::default().with_signature_key(Some(new_public.clone())),
                 WireFormat::PRIVATE_MESSAGE,
                 vec![],
             )
@@ -801,10 +788,7 @@ impl Emls {
     ) -> (MlsMessage, Option<MlsMessage>) {
         let ops = ops(self.suite);
         let (new_sig, new_public) = ops.signature_key_pair(rng).expect("key generation");
-        options.leaf = Some(LeafChange {
-            signature_key: Some(new_public.clone()),
-            ..LeafChange::default()
-        });
+        options.leaf = Some(LeafChange::default().with_signature_key(Some(new_public.clone())));
         let old = KeySigner {
             ops,
             key: &self.sig,
@@ -982,10 +966,7 @@ where
     let (m, _) = alice.commit(
         &env,
         rng,
-        CommitOptions {
-            wire_format: WireFormat::PRIVATE_MESSAGE,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_wire_format(WireFormat::PRIVATE_MESSAGE),
     );
     mls_rs_receive(&mut bob_group, &m);
     agree(&[&alice, &bob_group]);

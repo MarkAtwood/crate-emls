@@ -9,10 +9,7 @@ use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use emls::group::{CommitOptions, CreateParams, Group, JoinInput, NoPsks, Received};
 use emls::key_package::{KeyPackageParams, create_key_package};
-use emls::messages::{
-    Capabilities, CipherSuite, Credential, Extensions, Lifetime, MlsMessage, MlsMessageBody,
-    Proposal,
-};
+use emls::messages::{CipherSuite, Credential, Lifetime, MlsMessage, MlsMessageBody, Proposal};
 use emls::registry::Registry;
 use emls::state::{Changes, PartKey, Policy};
 use emls::step::{KeySigner, Signer};
@@ -167,17 +164,13 @@ fn driver_persists_each_operation_once() {
     let mut alice = now(alice_store.create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"driven".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: alice_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"driven".to_vec(),
+            SUITE,
+            credential("alice"),
+            alice_pub,
+            MAX_LIFETIME,
+        ),
         &alice_signer,
     ))
     .expect("creates");
@@ -192,15 +185,7 @@ fn driver_persists_each_operation_once() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: bob_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("bob"), bob_pub, MAX_LIFETIME),
     )
     .expect("starts");
     let bob_kp = now(drive(step, &env, rng, &bob_signer)).expect("completes");
@@ -210,10 +195,8 @@ fn driver_persists_each_operation_once() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
         &NoPsks,
         &alice_signer,
     ))
@@ -404,17 +387,13 @@ fn driver_persists_each_operation_once() {
     let err = now(bob_store.create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"driven".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: other_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"driven".to_vec(),
+            SUITE,
+            credential("bob"),
+            other_pub,
+            MAX_LIFETIME,
+        ),
         &bob_signer,
     ))
     .expect_err("the group is already stored");
@@ -426,10 +405,7 @@ fn driver_persists_each_operation_once() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(1))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(1))]),
         &NoPsks,
         &alice_signer,
     ))
@@ -469,17 +445,13 @@ fn the_driver_follows_an_emulators_own_commit() {
     let mut alice = now(alice_store.create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"emulated".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: alice_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"emulated".to_vec(),
+            SUITE,
+            credential("alice"),
+            alice_pub,
+            MAX_LIFETIME,
+        ),
         &alice_signer,
     ))
     .expect("creates");
@@ -490,15 +462,7 @@ fn the_driver_follows_an_emulators_own_commit() {
     };
     let step = create_key_package_with_seeds(
         &env,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("vc"),
-            signature_key: vc_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("vc"), vc_pub, MAX_LIFETIME),
         KeyPackageSeeds {
             init_key: KeySeed::new(seed("init")),
             encryption_key: KeySeed::new(seed("encryption")),
@@ -510,10 +474,8 @@ fn the_driver_follows_an_emulators_own_commit() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(kp.key_package.clone()))]),
         &NoPsks,
         &alice_signer,
     ))
@@ -555,14 +517,11 @@ fn the_driver_follows_an_emulators_own_commit() {
         &env,
         rng,
         first,
-        CommitOptions {
-            leaf: Some(emls::group::LeafChange {
-                encryption_key_seed: Some(leaf_key),
-                ..emls::group::LeafChange::default()
-            }),
-            first_path_secret: Some(first_path_secret),
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_leaf(Some(
+                emls::group::LeafChange::default().with_encryption_key_seed(Some(leaf_key)),
+            ))
+            .with_first_path_secret(Some(first_path_secret)),
         &NoPsks,
         &vc_signer,
     ))
@@ -609,17 +568,13 @@ fn a_write_from_a_stale_copy_is_refused() {
     let group = now(driver.create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"shared".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"shared".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        ),
         &signer,
     ))
     .expect("creates");
@@ -676,17 +631,13 @@ fn create_shared<S: Store<Error: core::fmt::Debug>>(
     now(driver.create(
         env,
         rng,
-        CreateParams {
-            group_id: b"shared".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"shared".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        ),
         signer,
     ))
     .expect("creates")
@@ -838,17 +789,13 @@ fn a_cancelled_write_leaves_a_copy_the_store_refuses() {
     let mut group = now(driver.create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"shared".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"shared".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        ),
         &signer,
     ))
     .expect("creates");
@@ -926,15 +873,7 @@ fn a_store_keeping_the_event_delivers_exactly_once() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: bob_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("bob"), bob_pub, MAX_LIFETIME),
     )
     .expect("starts");
     let bob_kp = now(drive(step, &env, rng, &bob_signer)).expect("completes");
@@ -942,10 +881,8 @@ fn a_store_keeping_the_event_delivers_exactly_once() {
         &env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Add(Box::new(bob_kp.key_package.clone()))]),
         &NoPsks,
         &signer,
     ))
@@ -1028,10 +965,7 @@ fn set_policy_and_safe_export_store_before_changing_the_group() {
     };
     let mut driver = Driver::new(FlakyStore::default());
     let mut group = create_shared(&env, rng, &mut driver, &signer, public);
-    let policy = Policy {
-        max_cached_proposals: 7,
-        ..Policy::default()
-    };
+    let policy = Policy::default().with_max_cached_proposals(7);
     let component = emls::messages::ComponentId(0x8001);
     let epoch = group.state().epoch();
 

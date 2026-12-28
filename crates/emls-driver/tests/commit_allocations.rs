@@ -13,10 +13,7 @@
 use emls::Env;
 use emls::group::{CommitOptions, CreateParams, Group, JoinInput, NoPsks, Received};
 use emls::key_package::{KeyPackageParams, create_key_package};
-use emls::messages::{
-    Capabilities, CipherSuite, Credential, Extensions, Lifetime, MlsMessage, MlsMessageBody,
-    Proposal,
-};
+use emls::messages::{CipherSuite, Credential, Lifetime, MlsMessage, MlsMessageBody, Proposal};
 use emls::registry::Registry;
 use emls::state::Policy;
 use emls::step::{KeySigner, drive};
@@ -94,17 +91,13 @@ fn process_commit_cost(fill: bool) -> usize {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"past".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: alice_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"past".to_vec(),
+            SUITE,
+            credential("alice"),
+            alice_pub,
+            MAX_LIFETIME,
+        ),
     )
     .expect("creation starts");
     let signer = KeySigner {
@@ -118,15 +111,7 @@ fn process_commit_cost(fill: bool) -> usize {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: bob_pub,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("bob"), bob_pub, MAX_LIFETIME),
     )
     .expect("KeyPackage starts");
     let kp = drive(
@@ -143,10 +128,8 @@ fn process_commit_cost(fill: bool) -> usize {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![Proposal::Add(Box::new(kp.key_package.clone()))],
-                ..CommitOptions::default()
-            },
+            CommitOptions::default()
+                .with_proposals(vec![Proposal::Add(Box::new(kp.key_package.clone()))]),
             &NoPsks,
         )
         .expect("commit starts");

@@ -93,17 +93,17 @@ fn three(env: &Env<'_>, rng: &mut TestRng, extensions: Extensions) -> (Member, M
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"reencoding".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions,
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"reencoding".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(extensions)
+        .with_policy(Policy::default()),
     )
     .expect("creation starts");
     let group = drive(step, env, rng, &KeySigner { ops, key: &sig })
@@ -117,15 +117,7 @@ fn three(env: &Env<'_>, rng: &mut TestRng, extensions: Extensions) -> (Member, M
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: credential(name),
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                lifetime: MAX_LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, credential(name), public, MAX_LIFETIME),
         )
         .expect("KeyPackage starts");
         let kp =
@@ -137,13 +129,12 @@ fn three(env: &Env<'_>, rng: &mut TestRng, extensions: Extensions) -> (Member, M
         .commit(
             env,
             rng,
-            CommitOptions {
-                proposals: joiners
+            CommitOptions::default().with_proposals(
+                joiners
                     .iter()
                     .map(|(kp, _)| Proposal::Add(Box::new(kp.key_package.clone())))
                     .collect(),
-                ..CommitOptions::default()
-            },
+            ),
             &NoPsks,
         )
         .expect("commit starts");
@@ -202,10 +193,7 @@ fn a_reencoded_member_commit_fails_its_membership_tag() {
         .commit(
             &env,
             rng,
-            CommitOptions {
-                force_path: true,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_force_path(true),
             &NoPsks,
         )
         .expect("commit starts");
@@ -287,21 +275,7 @@ fn a_reencoded_external_commit_passes_its_signature_and_fails_its_confirmation_t
         rng,
         &group_info,
         None,
-        ExternalJoinParams {
-            credential: credential("dave"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            leaf_extensions: Extensions::default(),
-            resync: None,
-            authenticated_data: vec![],
-            policy: Policy::default(),
-            pending: Vec::new(),
-            psks: Vec::new(),
-            encryption_key_seed: None,
-            first_path_secret: None,
-            external_init: None,
-            proposals: Vec::new(),
-        },
+        ExternalJoinParams::new(credential("dave"), public).with_authenticated_data(vec![]),
         &NoPsks,
     )
     .expect("the join starts");
@@ -472,10 +446,7 @@ fn a_reencoded_proposal_is_cached_under_a_different_reference() {
     for m in [&mut alice, &mut bob, &mut carol] {
         let _ = m
             .group
-            .set_policy(Policy {
-                new_member_proposals: true,
-                ..Policy::default()
-            })
+            .set_policy(Policy::default().with_new_member_proposals(true))
             .expect("sets the policy");
     }
 
@@ -485,15 +456,7 @@ fn a_reencoded_proposal_is_cached_under_a_different_reference() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("mallory"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("mallory"), public, MAX_LIFETIME),
     )
     .expect("KeyPackage starts");
     let kp = drive(
@@ -659,15 +622,7 @@ fn a_reencoded_external_sender_proposal_splits_the_cache_with_no_policy_set() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("mallory"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("mallory"), public, MAX_LIFETIME),
     )
     .expect("KeyPackage starts");
     let kp = drive(

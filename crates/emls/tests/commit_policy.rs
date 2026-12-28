@@ -20,8 +20,8 @@ use emls::group::{
 };
 use emls::hub::HubGroup;
 use emls::messages::{
-    Capabilities, Credential, Extension, ExtensionType, Extensions, ExternalSender, MlsMessage,
-    MlsMessageBody, Proposal, Sender, WireFormat,
+    Credential, Extension, ExtensionType, Extensions, ExternalSender, MlsMessage, MlsMessageBody,
+    Proposal, Sender, WireFormat,
 };
 use emls::registry::Committer;
 use emls::registry::{CommitCheck, CommitPolicies, CommitPolicy, ProposalCheck, Registry};
@@ -123,13 +123,11 @@ fn group(env: &Env<'_>, rng: &mut TestRng, server_key: &[u8]) -> [Member; 3] {
         env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: kps
-                .iter()
+        CommitOptions::default().with_proposals(
+            kps.iter()
                 .map(|(kp, _)| Proposal::Add(Box::new(kp.key_package.clone())))
                 .collect(),
-            ..CommitOptions::default()
-        },
+        ),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("a Welcome").body else {
         panic!("expected a Welcome")
@@ -242,10 +240,7 @@ fn a_commit_is_refused_by_its_proposals_senders() {
     let gi = group_info(&open, &alice, true);
     let (hub, _) =
         HubGroup::from_group_info(&guarded, &gi, None, Policy::default()).expect("the hub follows");
-    let options = || CommitOptions {
-        proposals: vec![Proposal::Remove(LeafIndex(2))],
-        ..CommitOptions::default()
-    };
+    let options = || CommitOptions::default().with_proposals(vec![Proposal::Remove(LeafIndex(2))]);
 
     assert_eq!(
         make_commit(&guarded, rng, &bob, options()).expect_err("refused"),
@@ -295,11 +290,9 @@ fn a_proposal_by_reference_is_judged_by_its_sender_and_never_filtered() {
         &guarded,
         rng,
         &alice,
-        CommitOptions {
-            proposals: vec![Proposal::Remove(LeafIndex(2))],
-            include_cached: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default()
+            .with_proposals(vec![Proposal::Remove(LeafIndex(2))])
+            .with_include_cached(false),
     )
     .expect("Alice may remove");
     let (_, changes) = alice.group.merge(by_value.staged).expect("merges");
@@ -328,23 +321,13 @@ fn a_commit_is_refused_by_its_committer_or_authenticated_data() {
             rng,
             &gi,
             None,
-            ExternalJoinParams {
-                credential: Credential::Basic {
+            ExternalJoinParams::new(
+                Credential::Basic {
                     identity: b"dave".to_vec(),
                 },
-                signature_key: dave_pub.clone(),
-                capabilities: Capabilities::default(),
-                leaf_extensions: Extensions::default(),
-                resync: None,
-                authenticated_data: vec![],
-                policy: Policy::default(),
-                pending: Vec::new(),
-                psks: Vec::new(),
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+                dave_pub.clone(),
+            )
+            .with_authenticated_data(vec![]),
             &NoPsks,
         )?;
         drive(
@@ -364,10 +347,7 @@ fn a_commit_is_refused_by_its_committer_or_authenticated_data() {
     let joined = join(&open, rng).expect("joins without the policy");
     refuses(&guarded, &mut alice, &joined.message, NO_EXTERNAL);
 
-    let veto = || CommitOptions {
-        authenticated_data: b"veto".to_vec(),
-        ..CommitOptions::default()
-    };
+    let veto = || CommitOptions::default().with_authenticated_data(b"veto".to_vec());
     assert_eq!(
         make_commit(&guarded, rng, &bob, veto()).expect_err("refused"),
         refused(VETOED)
@@ -471,10 +451,7 @@ fn composed_policies_all_accept_and_the_first_refusal_wins() {
     assert_eq!(frame(&both, &alice), Err(refused(FROZEN)));
     assert_eq!(frame(&none, &bob), Ok(()));
 
-    let removing = || CommitOptions {
-        proposals: vec![remove.clone()],
-        ..CommitOptions::default()
-    };
+    let removing = || CommitOptions::default().with_proposals(vec![remove.clone()]);
     for (env, member, options, outcome) in [
         (&both, &bob, removing(), Err(refused(NOT_ADMIN))),
         (&reversed, &bob, removing(), Err(refused(FROZEN))),
@@ -521,9 +498,8 @@ fn a_policy_hashes_with_the_groups_suite() {
     let (open, digests) = (env(&open), env(&digests));
     let rng = &mut TestRng::new(6);
     let [mut alice, bob, _carol] = group(&open, rng, b"unused");
-    let with = |authenticated_data: Vec<u8>| CommitOptions {
-        authenticated_data,
-        ..CommitOptions::default()
+    let with = |authenticated_data: Vec<u8>| {
+        CommitOptions::default().with_authenticated_data(authenticated_data)
     };
 
     assert_eq!(

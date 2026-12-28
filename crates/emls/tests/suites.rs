@@ -1,15 +1,12 @@
 //! Groups in each cipher suite the RustCrypto backend implements, those of
-//! RFC 9420 and of draft-ietf-mls-pq-ciphersuites-08: the core runs them
+//! RFC 9420 and of draft-ietf-mls-pq-ciphersuites-09: the core runs them
 //! unchanged. Alice adds Bob and Carol, Bob commits a path update, Carol
 //! sends application data, and all three agree on every epoch.
 
 use emls::Env;
 use emls::group::{CommitOptions, CreateParams, Group, JoinInput, NoPsks, Received};
 use emls::key_package::{KeyPackageParams, create_key_package};
-use emls::messages::{
-    Capabilities, CipherSuite, Credential, Extensions, Lifetime, MlsMessage, MlsMessageBody,
-    Proposal,
-};
+use emls::messages::{CipherSuite, Credential, Lifetime, MlsMessage, MlsMessageBody, Proposal};
 use emls::registry::Registry;
 use emls::state::Policy;
 use emls::step::{KeySigner, drive};
@@ -121,17 +118,13 @@ fn run(suite: CipherSuite) {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"suites".to_vec(),
-            cipher_suite: suite,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"suites".to_vec(),
+            suite,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        ),
     )
     .expect("creation starts");
     let group = drive(step, &env, rng, &KeySigner { ops, key: &sig })
@@ -145,15 +138,7 @@ fn run(suite: CipherSuite) {
         let step = create_key_package(
             &env,
             rng,
-            KeyPackageParams {
-                cipher_suite: suite,
-                credential: credential(name),
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                lifetime: MAX_LIFETIME,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(suite, credential(name), public, MAX_LIFETIME),
         )
         .expect("KeyPackage starts");
         let kp =
@@ -169,10 +154,7 @@ fn run(suite: CipherSuite) {
         ops,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: adds,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(adds),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("adds produce a Welcome").body else {
         panic!("expected a Welcome")
@@ -202,10 +184,7 @@ fn run(suite: CipherSuite) {
         ops,
         rng,
         &mut bob,
-        CommitOptions {
-            force_path: true,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_force_path(true),
     );
     for m in [&mut alice, &mut carol] {
         let (received, _) = m

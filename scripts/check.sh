@@ -150,7 +150,15 @@ if command -v cargo-deny >/dev/null; then
   # the downstream project's and OpenMLS's, so emls's bans and sources
   # do not govern it, but its advisories are ours to watch. A vulnerable
   # crate reached that lock once and only GitHub saw it.
-  cargo deny --manifest-path interop/mimid/Cargo.toml --config interop/mimid/deny.toml --log-level error check
+  #
+  # Guarded because the published tree leaves interop/mimid out, so a
+  # clone of the public repo has no manifest here. Without the guard
+  # cargo-deny ends the run with "--manifest-path must point to a
+  # Cargo.toml file", which is what every public clone did through
+  # 0.3.0.
+  if [ -f interop/mimid/Cargo.toml ]; then
+    cargo deny --manifest-path interop/mimid/Cargo.toml --config interop/mimid/deny.toml --log-level error check
+  fi
 elif [ "${EMLS_SKIP_DENY:-}" = 1 ]; then
   echo "check.sh: cargo-deny not installed; skipping dependency policy (EMLS_SKIP_DENY=1)" >&2
 else

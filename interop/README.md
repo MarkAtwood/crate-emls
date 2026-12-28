@@ -9,7 +9,7 @@ output afterwards).
 |-----------|----------------|---------|
 | `mls-rs/` | mls-rs with `mls-rs-crypto-rustcrypto`, and `mls-rs-crypto-awslc` behind the `awslc` feature | 0.58 |
 | `openmls/` | OpenMLS with `openmls_rust_crypto` | 0.9.2 |
-| `openmls010/` | the same tests as `openmls/`, against OpenMLS 0.10, and targeted messages | 0.10.0-rc.2 |
+| `openmls010/` | the same tests as `openmls/`, against OpenMLS 0.10, and targeted messages | 0.10.0 |
 | `bcmls/` | Bouncy Castle's MLS client (Java), driven as a child process | 1.87 |
 | `tsmls/` | ts-mls (TypeScript), driven as a child process under Node | 2.0.0 |
 | `mlspp/` | Cisco's MLSpp (C++), driven as a child process | commit `fc724c3` |
@@ -97,7 +97,7 @@ Not tested against mls-rs, as the two cannot interoperate: SelfRemove
 (mls-rs 0.58 uses the private-use 0xF003, emls the draft's 0x000a) and
 the post-quantum suites (mls-rs-crypto-awslc's `post-quantum` feature
 numbers them 0xFDE9-0xFDEB and 0xFE4C, private-use points, where emls
-follows draft-ietf-mls-pq-ciphersuites-08). mls-rs's padding modes other
+follows draft-ietf-mls-pq-ciphersuites-09). mls-rs's padding modes other
 than its default step function cannot be chosen: `PaddingMode` is in a
 private module (see Findings).
 
@@ -134,8 +134,8 @@ ML-KEM, X-Wing and ML-DSA primitives are the same RustCrypto crates on
 both sides, so this does not check those.
 
 `openmls010/` runs `openmls/`'s test files (its `[[test]]` targets point
-at `../openmls/tests`) against OpenMLS 0.10.0-rc.2, with
-`openmls_rust_crypto` and `openmls_basic_credential` 0.7.0-rc.2. It is a
+at `../openmls/tests`) against OpenMLS 0.10.0, with
+`openmls_rust_crypto` and `openmls_basic_credential` 0.7.0. It is a
 workspace of its own because the two releases need versions of
 `openmls_serialization_helpers` that cannot share a lock file. Its
 feature `openmls-0-10`, on by default, switches the few places where the
@@ -169,7 +169,7 @@ reference; external joins both ways. Also `VerifyWithLabel` on its own,
 with no group, to put the same Ed25519 signature to both verification
 rules and the two encodings of one ECDSA signature to both sides (see
 Findings). Also the post-quantum suites: bcmls
-implements all eleven of draft-ietf-mls-pq-ciphersuites-08 under
+implements all eleven of draft-ietf-mls-pq-ciphersuites-09 under
 private-use code points 0xf001-0xf00b, in the draft's order, and the
 emls side answers to each with its suite of the same algorithms. In
 each, each side creates a group the other joins by Welcome, both commit
@@ -193,7 +193,7 @@ other's Update proposal and Remove proposal by reference; ts-mls adds a
 member without a path and finally removes the emls member; external
 joins both ways, with data both ways after each. Also ts-mls's X-Wing
 suite, 0xf013 (X-Wing, AES-128-GCM, SHA-256, Ed25519), the algorithms of
-draft-ietf-mls-pq-ciphersuites-08's 0x0010: each side creates a group
+draft-ietf-mls-pq-ciphersuites-09's 0x0010: each side creates a group
 the other joins by Welcome, both commit with paths and send data. Its
 X-Wing is `@hpke/hybridkem-x-wing` 0.7.1 over noble, independent of
 RustCrypto, and like hpke-rs 0.7 it derives a key pair from the seed
@@ -783,7 +783,7 @@ Settings the tests adjust, none of them compliance issues:
   public commits and sends its own commits encrypted.
 - A resync's new leaf must be acceptable to the application as the
   removed member's successor (RFC 9420 §12.4.3.2). OpenMLS 0.9.2 and
-  0.10.0-rc.2 leave the check to the application
+  0.10.0 leave the check to the application
   (`validate_external_commit`) and stage a resync whose new leaf presents
   another identity; emls runs the registry's `validate_successor`. The
   RFC leaves the rule to the application, so both conform; the test
@@ -813,7 +813,7 @@ Settings the tests adjust, none of them compliance issues:
   therefore draft-01 messages. emls sends -02 and also reads -01
   (`emls_targeted::open_revision`); both the draft-01 vectors and
   draft-02's own Appendix A vectors are checked in
-  `crates/emls-targeted/tests/vectors.rs`. OpenMLS 0.10.0-rc.2 implements
+  `crates/emls-targeted/tests/vectors.rs`. OpenMLS 0.10.0 implements
   -02 and interoperates with emls (`openmls010/tests/targeted.rs`).
 - did:webvh code points: draft -01's IANA section suggests credential type
   0x0008 to IANA but says implementations use 0xF013 until a value is
@@ -849,16 +849,23 @@ Settings the tests adjust, none of them compliance issues:
 - Post-quantum KEM key derivation: OpenMLS 0.9.2 takes HPKE from
   hpke-rs 0.7, which derives an ML-KEM or X-Wing key pair from the seed
   `SHAKE256(ikm)`. draft-ietf-hpke-pq, cited by
-  draft-ietf-mls-pq-ciphersuites-08, specifies
+  draft-ietf-mls-pq-ciphersuites-09, specifies
   `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", Nsk)`, as emls and
   hpke-rs 0.8 implement it, and emls passes the draft's vectors. Every
   path secret, and so every Welcome, depends on it, so OpenMLS 0.9.2 and
   emls cannot share a PQ group as specified; the interop test swaps in
   hpke-rs 0.7's derivation on the emls side to check the rest. OpenMLS's
   code points (0x004E, 0x004F, 0x0050-0x0052, 0x0042, 0xF042, 0x0907)
-  are also not -08's (0x0010-0x0017, 0x0020-0x0022). OpenMLS 0.10 fixes
-  both (hpke-rs 0.8, and -08's code points), and in `openmls010/` emls
-  shares groups with it in all eight suites as specified.
+  are also not -08's (0x0010-0x0017, 0x0020-0x0022). OpenMLS 0.10.0, the
+  release of 2026-12-22, fixes both: `openmls_rust_crypto` 0.7.0 takes
+  hpke-rs 0.8, and the code points are the ones -08 assigned and -09
+  keeps. In `openmls010/` emls
+  shares groups with it in all eight suites as specified, with no
+  stand-in derivation: `Legacy` is compiled out under the
+  `openmls-0-10` feature and the emls side is `RustCryptoProvider`.
+  openmls#2282 asked for the old derivation to stay on the shipped code
+  points, with the labelled one behind new ones; 0.7.0 ships no such
+  opt-out, so the labelled form is what the published points compute.
   ts-mls 2.0.0's X-Wing, `@hpke/hybridkem-x-wing` 0.7.1, derives keys the
   same way as hpke-rs 0.7, so it cannot share a PQ group with emls as
   specified either; its code points are 0xf007-0xf018. bcmls 1.87

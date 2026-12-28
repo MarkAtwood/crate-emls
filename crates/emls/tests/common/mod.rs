@@ -78,15 +78,7 @@ pub(crate) fn key_package(
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential(name),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential(name), public, MAX_LIFETIME),
     )
     .expect("KeyPackage starts");
     let kp = drive(
@@ -252,17 +244,17 @@ pub(crate) fn create(
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: group_id.to_vec(),
-            cipher_suite: SUITE,
-            credential: credential(name),
-            signature_key: public,
-            capabilities: Capabilities::default(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions,
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            group_id.to_vec(),
+            SUITE,
+            credential(name),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(extensions)
+        .with_policy(Policy::default()),
     )
     .expect("creation starts");
     let created = drive(
@@ -293,13 +285,10 @@ pub(crate) fn three(env: &Env<'_>, rng: &mut TestRng) -> [Member; 3] {
         env,
         rng,
         &mut alice,
-        CommitOptions {
-            proposals: vec![
-                Proposal::Add(Box::new(bob_kp.key_package.clone())),
-                Proposal::Add(Box::new(carol_kp.key_package.clone())),
-            ],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![
+            Proposal::Add(Box::new(bob_kp.key_package.clone())),
+            Proposal::Add(Box::new(carol_kp.key_package.clone())),
+        ]),
     );
     let MlsMessageBody::Welcome(welcome) = welcome.expect("adds produce a Welcome").body else {
         panic!("expected a Welcome")

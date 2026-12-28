@@ -23,20 +23,20 @@ const SUITE: CipherSuite = CipherSuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_ED2
 
 /// Parameters for a KeyPackage valid from 1000 to 2000.
 fn params(signature_key: Vec<u8>) -> KeyPackageParams {
-    KeyPackageParams {
-        cipher_suite: SUITE,
-        credential: Credential::Basic {
+    KeyPackageParams::new(
+        SUITE,
+        Credential::Basic {
             identity: b"alice".to_vec(),
         },
         signature_key,
-        capabilities: Capabilities::default(),
-        lifetime: Lifetime {
+        Lifetime {
             not_before: 1000,
             not_after: 2000,
         },
-        leaf_extensions: Extensions::default(),
-        extensions: Extensions::default(),
-    }
+    )
+    .with_capabilities(Capabilities::default())
+    .with_leaf_extensions(Extensions::default())
+    .with_extensions(Extensions::default())
 }
 
 /// A KeyPackage built through the two signature steps validates, and its
@@ -97,10 +97,7 @@ fn create_then_validate() {
         &late,
         &kp.key_package,
         None,
-        &Policy {
-            lifetime: LifetimePolicy::Skip,
-            ..Policy::default()
-        },
+        &Policy::default().with_lifetime(LifetimePolicy::Skip),
     )
     .unwrap();
 
@@ -178,33 +175,25 @@ fn key_package_extensions_must_be_in_capabilities() {
             registry,
             now: 1500,
         };
-        let unlisted = KeyPackageParams {
-            extensions: add_on_extension(),
-            ..params(pk.clone())
-        };
+        let unlisted = params(pk.clone()).with_extensions(add_on_extension());
         assert_eq!(
             create_key_package(&env, &mut rng, unlisted).map(|_| ()),
             Err(Error::Check(Check::UnlistedKeyPackageExtension))
         );
-        let listed = KeyPackageParams {
-            capabilities: Capabilities {
+        let listed = params(pk.clone())
+            .with_capabilities(Capabilities {
                 extensions: vec![ADD_ON],
                 ..Capabilities::default()
-            },
-            extensions: add_on_extension(),
-            ..params(pk.clone())
-        };
+            })
+            .with_extensions(add_on_extension());
         let step = create_key_package(&env, &mut rng, listed).unwrap();
         drive(step, &env, &mut rng, &KeySigner { ops, key: &sk }).unwrap();
         // RFC 9420's own types are supported by every client and need not
         // be listed (§7.2).
-        let default = KeyPackageParams {
-            extensions: Extensions(vec![Extension {
-                extension_type: ExtensionType::APPLICATION_ID,
-                extension_data: vec![0],
-            }]),
-            ..params(pk.clone())
-        };
+        let default = params(pk.clone()).with_extensions(Extensions(vec![Extension {
+            extension_type: ExtensionType::APPLICATION_ID,
+            extension_data: vec![0],
+        }]));
         let step = create_key_package(&env, &mut rng, default).unwrap();
         drive(step, &env, &mut rng, &KeySigner { ops, key: &sk }).unwrap();
     }
@@ -226,14 +215,12 @@ fn receivers_check_known_key_package_extensions() {
     let ops: &dyn SuiteOps = RustCryptoProvider.suite(SUITE).unwrap();
     let mut rng = TestRng::new(3);
     let (sk, pk) = ops.signature_key_pair(&mut rng).unwrap();
-    let listed = KeyPackageParams {
-        capabilities: Capabilities {
+    let listed = params(pk)
+        .with_capabilities(Capabilities {
             extensions: vec![ADD_ON],
             ..Capabilities::default()
-        },
-        extensions: add_on_extension(),
-        ..params(pk)
-    };
+        })
+        .with_extensions(add_on_extension());
     let step = create_key_package(&env, &mut rng, listed).unwrap();
     let mut kp = drive(step, &env, &mut rng, &KeySigner { ops, key: &sk })
         .unwrap()
@@ -280,23 +267,13 @@ fn total_lifetime_is_bounded() {
     let mut rng = TestRng::new(7);
     let (sk, pk) = ops.signature_key_pair(&mut rng).unwrap();
     let mut make = |lifetime: Lifetime| {
-        let step = create_key_package(
-            &env,
-            &mut rng,
-            KeyPackageParams {
-                lifetime,
-                ..params(pk.clone())
-            },
-        )
-        .unwrap();
+        let step =
+            create_key_package(&env, &mut rng, params(pk.clone()).with_lifetime(lifetime)).unwrap();
         drive(step, &env, &mut rng, &KeySigner { ops, key: &sk })
             .unwrap()
             .key_package
     };
-    let bounded = |max_leaf_lifetime| Policy {
-        max_leaf_lifetime,
-        ..Policy::default()
-    };
+    let bounded = |max_leaf_lifetime| Policy::default().with_max_leaf_lifetime(max_leaf_lifetime);
 
     let kp = make(Lifetime {
         not_before: 1000,
@@ -307,10 +284,7 @@ fn total_lifetime_is_bounded() {
         validate_key_package(&env, &kp, None, &bounded(999)).unwrap_err(),
         Error::Tree(TreeError::LifetimeTooLong(emls::tree::LeafIndex(0)))
     );
-    let skip = Policy {
-        lifetime: LifetimePolicy::Skip,
-        ..bounded(999)
-    };
+    let skip = bounded(999).with_lifetime(LifetimePolicy::Skip);
     validate_key_package(&env, &kp, None, &skip).unwrap();
 
     let day = 24 * 60 * 60;
@@ -356,13 +330,10 @@ fn a_key_package_is_not_made_with_a_lifetime_receivers_refuse() {
             create_key_package(
                 &env,
                 &mut rng,
-                KeyPackageParams {
-                    lifetime: Lifetime {
-                        not_before,
-                        not_after
-                    },
-                    ..params(pk.clone())
-                },
+                params(pk.clone()).with_lifetime(Lifetime {
+                    not_before,
+                    not_after
+                }),
             )
             .map(|_| ())
             .unwrap_err(),
@@ -373,13 +344,10 @@ fn a_key_package_is_not_made_with_a_lifetime_receivers_refuse() {
     let unbounded = create_key_package(
         &env,
         &mut rng,
-        KeyPackageParams {
-            lifetime: Lifetime {
-                not_before: 0,
-                not_after: u64::MAX,
-            },
-            ..params(pk.clone())
-        },
+        params(pk.clone()).with_lifetime(Lifetime {
+            not_before: 0,
+            not_after: u64::MAX,
+        }),
     )
     .unwrap();
     drive(unbounded, &env, &mut rng, &KeySigner { ops, key: &sk })
@@ -387,13 +355,10 @@ fn a_key_package_is_not_made_with_a_lifetime_receivers_refuse() {
     let later = create_key_package(
         &env,
         &mut rng,
-        KeyPackageParams {
-            lifetime: Lifetime {
-                not_before: 2000,
-                not_after: 3000,
-            },
-            ..params(pk)
-        },
+        params(pk).with_lifetime(Lifetime {
+            not_before: 2000,
+            not_after: 3000,
+        }),
     )
     .unwrap();
     drive(later, &env, &mut rng, &KeySigner { ops, key: &sk })
@@ -510,14 +475,14 @@ fn an_extension_type_listed_twice_is_refused() {
         extension_type: custom,
         extension_data: vec![2],
     });
-    let with = |leaf_extensions: &Extensions, extensions: &Extensions| KeyPackageParams {
-        capabilities: Capabilities {
-            extensions: vec![custom],
-            ..Capabilities::default()
-        },
-        leaf_extensions: leaf_extensions.clone(),
-        extensions: extensions.clone(),
-        ..params(pk.clone())
+    let with = |leaf_extensions: &Extensions, extensions: &Extensions| {
+        params(pk.clone())
+            .with_capabilities(Capabilities {
+                extensions: vec![custom],
+                ..Capabilities::default()
+            })
+            .with_leaf_extensions(leaf_extensions.clone())
+            .with_extensions(extensions.clone())
     };
     let mut create = |p: KeyPackageParams| {
         let step = create_key_package(&env, &mut rng, p).expect("starts");

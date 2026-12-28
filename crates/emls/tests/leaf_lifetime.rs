@@ -36,15 +36,10 @@ fn unbounded_key_package(env: &Env<'_>, rng: &mut TestRng, name: &str) -> KeyPac
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential(name),
-            signature_key,
-            capabilities: Capabilities::default(),
-            lifetime: UNBOUNDED,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential(name), signature_key, UNBOUNDED)
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default()),
     )
     .expect("KeyPackage starts");
     drive(
@@ -85,10 +80,7 @@ fn an_add_of_a_leaf_that_lives_too_long_is_refused() {
             .unwrap_err(),
         TOO_LONG
     );
-    let options = || CommitOptions {
-        proposals: vec![add.clone()],
-        ..CommitOptions::default()
-    };
+    let options = || CommitOptions::default().with_proposals(vec![add.clone()]);
     assert_eq!(
         alice
             .group
@@ -100,10 +92,7 @@ fn an_add_of_a_leaf_that_lives_too_long_is_refused() {
 
     let changes = carol
         .group
-        .set_policy(Policy {
-            max_leaf_lifetime: u64::MAX,
-            ..Policy::default()
-        })
+        .set_policy(Policy::default().with_max_leaf_lifetime(u64::MAX))
         .expect("encodes");
     carol.persist(&changes, &registry);
     let proposal = common::propose(&env, rng, &mut carol, add.clone());
@@ -117,10 +106,7 @@ fn an_add_of_a_leaf_that_lives_too_long_is_refused() {
 
     let changes = alice
         .group
-        .set_policy(Policy {
-            lifetime: LifetimePolicy::Skip,
-            ..Policy::default()
-        })
+        .set_policy(Policy::default().with_lifetime(LifetimePolicy::Skip))
         .expect("encodes");
     alice.persist(&changes, &registry);
     alice
@@ -142,16 +128,18 @@ fn a_creator_leaf_that_lives_too_long_is_refused() {
     };
     let rng = &mut TestRng::new(111);
     let (_, signature_key) = ops().signature_key_pair(rng).expect("key generation");
-    let params = |policy| CreateParams {
-        group_id: b"lifetimes".to_vec(),
-        cipher_suite: SUITE,
-        credential: credential("alice"),
-        signature_key: signature_key.clone(),
-        capabilities: Capabilities::default(),
-        lifetime: UNBOUNDED,
-        leaf_extensions: Extensions::default(),
-        extensions: Extensions::default(),
-        policy,
+    let params = |policy| {
+        CreateParams::new(
+            b"lifetimes".to_vec(),
+            SUITE,
+            credential("alice"),
+            signature_key.clone(),
+            UNBOUNDED,
+        )
+        .with_capabilities(Capabilities::default())
+        .with_leaf_extensions(Extensions::default())
+        .with_extensions(Extensions::default())
+        .with_policy(policy)
     };
     assert_eq!(
         Group::create(&env, rng, params(Policy::default()))
@@ -159,10 +147,7 @@ fn a_creator_leaf_that_lives_too_long_is_refused() {
             .unwrap_err(),
         TOO_LONG
     );
-    let skip = Policy {
-        lifetime: LifetimePolicy::Skip,
-        ..Policy::default()
-    };
+    let skip = Policy::default().with_lifetime(LifetimePolicy::Skip);
     // Only the start is under test: the creation it begins is dropped.
     let _ = Group::create(&env, rng, params(skip)).expect("lifetimes are not checked");
 }
@@ -195,10 +180,7 @@ fn messages_from_expired_leaves_are_accepted() {
         &late,
         rng,
         &mut bob,
-        CommitOptions {
-            force_path: false,
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_force_path(false),
     );
     assert!(matches!(
         deliver(&late, &mut alice, &message),

@@ -112,11 +112,9 @@ fn padded_commits_are_followed() {
             &env,
             rng,
             &mut alice,
-            CommitOptions {
-                wire_format: WireFormat::PRIVATE_MESSAGE,
-                padding,
-                ..CommitOptions::default()
-            },
+            CommitOptions::default()
+                .with_wire_format(WireFormat::PRIVATE_MESSAGE)
+                .with_padding(padding),
         );
         lengths.push(ciphertext_len(&m));
         deliver(&env, &mut bob, &m);

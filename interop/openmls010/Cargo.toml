@@ -48,9 +48,9 @@ emls-crypto-rustcrypto = { path = "../../crates/emls-crypto-rustcrypto" }
 emls-extensions = { path = "../../crates/emls-extensions" }
 emls-targeted = { path = "../../crates/emls-targeted" }
 emls-test-vectors = { path = "../../crates/emls-test-vectors" }
-openmls = { version = "=0.10.0-rc.2", features = ["extensions-draft", "draft-ietf-mls-pq-ciphersuites", "targeted-messages-draft"] }
+openmls = { version = "=0.10.0", features = ["extensions-draft", "draft-ietf-mls-pq-ciphersuites", "targeted-messages-draft"] }
 # `clonable`: a resync test restarts an OpenMLS client with its signature keys.
-openmls_basic_credential = { version = "=0.7.0-rc.2", features = ["clonable", "draft-ietf-mls-pq-ciphersuites"] }
-openmls_rust_crypto = { version = "=0.7.0-rc.2", features = ["extensions-draft", "draft-ietf-mls-pq-ciphersuites", "targeted-messages-draft"] }
+openmls_basic_credential = { version = "=0.7.0", features = ["clonable", "draft-ietf-mls-pq-ciphersuites"] }
+openmls_rust_crypto = { version = "=0.7.0", features = ["extensions-draft", "draft-ietf-mls-pq-ciphersuites", "targeted-messages-draft"] }
 shake = "0.1.0"
 tls_codec = "0.5.0"

@@ -69,14 +69,12 @@ fn commit_receivers(
         component_id: EXTERNAL_RECEIVERS_COMPONENT,
         op: AppDataOperation::Update(list),
     };
-    let options = CommitOptions {
-        proposals: vec![Proposal::Other {
+    let options = CommitOptions::default()
+        .with_proposals(vec![Proposal::Other {
             proposal_type: APP_DATA_UPDATE,
             body: update.to_bytes().expect("encodes"),
-        }],
-        wire_format: WIRE_FORMAT,
-        ..CommitOptions::default()
-    };
+        }])
+        .with_wire_format(WIRE_FORMAT);
     let signer = KeySigner {
         ops: ops(),
         key: &s.bob_sig,
@@ -152,17 +150,17 @@ fn setup(env: &Env<'_>, rng: &mut TestRng, receivers: &[ExternalReceiver], requi
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"semi".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: alice_pub,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions,
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"semi".to_vec(),
+            SUITE,
+            credential("alice"),
+            alice_pub,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(leaf_extensions())
+        .with_extensions(extensions)
+        .with_policy(Policy::default()),
     )
     .expect("starts");
     let mut alice = drive(step, env, rng, &alice_signer).expect("creates").group;
@@ -171,15 +169,9 @@ fn setup(env: &Env<'_>, rng: &mut TestRng, receivers: &[ExternalReceiver], requi
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: credential("bob"),
-            signature_key: bob_pub,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential("bob"), bob_pub, MAX_LIFETIME)
+            .with_capabilities(capabilities())
+            .with_leaf_extensions(leaf_extensions()),
     )
     .expect("starts");
     let kp = drive(
@@ -192,10 +184,8 @@ fn setup(env: &Env<'_>, rng: &mut TestRng, receivers: &[ExternalReceiver], requi
         },
     )
     .expect("creates");
-    let options = CommitOptions {
-        proposals: vec![Proposal::Add(Box::new(kp.key_package.clone()))],
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default()
+        .with_proposals(vec![Proposal::Add(Box::new(kp.key_package.clone()))]);
     let out = drive(
         alice.commit(env, rng, options, &NoPsks).expect("starts"),
         env,
@@ -339,10 +329,7 @@ fn commits_are_followed_by_members_and_receivers() {
     let rng = &mut TestRng::new(2);
     let (r, key) = receiver(rng, "hub");
     let mut s = setup(&env, rng, &[r], true);
-    let options = CommitOptions {
-        wire_format: WIRE_FORMAT,
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_wire_format(WIRE_FORMAT);
     let signer = KeySigner {
         ops: ops(),
         key: &s.bob_sig,
@@ -381,10 +368,7 @@ fn receiverless_groups_are_refused() {
     };
     let rng = &mut TestRng::new(3);
     let s = setup(&env, rng, &[], true);
-    let options = CommitOptions {
-        wire_format: WIRE_FORMAT,
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_wire_format(WIRE_FORMAT);
     let signer = KeySigner {
         ops: ops(),
         key: &s.bob_sig,
@@ -402,10 +386,7 @@ fn receiverless_groups_are_refused() {
     // here in a group of the same ID and epoch that has a receiver.
     let (r, _) = receiver(rng, "ds");
     let with = setup(&env, rng, &[r], true);
-    let options = CommitOptions {
-        wire_format: WIRE_FORMAT,
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_wire_format(WIRE_FORMAT);
     let signer = KeySigner {
         ops: ops(),
         key: &with.bob_sig,
@@ -456,17 +437,18 @@ fn a_malformed_receivers_list_is_refused_when_the_group_is_made() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"semi".to_vec(),
-            cipher_suite: SUITE,
-            credential: credential("alice"),
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions: Extensions(vec![dictionary.to_extension().expect("encodes")]),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"semi".to_vec(),
+            SUITE,
+            credential("alice"),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(leaf_extensions())
+        .with_extensions(Extensions(vec![
+            dictionary.to_extension().expect("encodes"),
+        ])),
     )
     .expect("starts");
     let signer = KeySigner {
@@ -548,10 +530,7 @@ fn groups_must_require_the_wire_format() {
     let rng = &mut TestRng::new(5);
     let (r, _) = receiver(rng, "ds");
     let s = setup(&env, rng, &[r], false);
-    let options = CommitOptions {
-        wire_format: WIRE_FORMAT,
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_wire_format(WIRE_FORMAT);
     let signer = KeySigner {
         ops: ops(),
         key: &s.bob_sig,
@@ -632,10 +611,7 @@ fn a_staged_commit_is_followed_from_its_echo() {
     let rng = &mut TestRng::new(4);
     let (r, _) = receiver(rng, "hub");
     let mut s = setup(&env, rng, &[r], true);
-    let options = CommitOptions {
-        wire_format: WIRE_FORMAT,
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_wire_format(WIRE_FORMAT);
     let signer = KeySigner {
         ops: ops(),
         key: &s.bob_sig,
@@ -679,10 +655,10 @@ fn a_computed_reuse_guard_is_refused() {
     let (r, _) = receiver(rng, "hub");
     let s = setup(&env, rng, &[r], true);
     let guard = emls::protect::ReuseGuard::new(|_, _| [0; 4]);
-    let options = |reuse_guard| CommitOptions {
-        wire_format: WIRE_FORMAT,
-        reuse_guard,
-        ..CommitOptions::default()
+    let options = |reuse_guard| {
+        CommitOptions::default()
+            .with_wire_format(WIRE_FORMAT)
+            .with_reuse_guard(reuse_guard)
     };
     assert_eq!(
         s.bob
@@ -721,10 +697,7 @@ fn missing_proposals_reads_a_commit_in_the_wire_format() {
     let (r, _) = receiver(rng, "hub");
     let mut s = setup(&env, rng, &[r], true);
     let proposal = bob_proposal(&env, rng, &mut s);
-    let options = CommitOptions {
-        wire_format: WIRE_FORMAT,
-        ..CommitOptions::default()
-    };
+    let options = CommitOptions::default().with_wire_format(WIRE_FORMAT);
     let out = drive(
         s.bob.commit(&env, rng, options, &NoPsks).expect("starts"),
         &env,

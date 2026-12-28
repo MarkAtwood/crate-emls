@@ -110,7 +110,11 @@ part of #15 were also emls bugs, and both are now fixed and tested.
     - The forward-distance check is skipped near `u32::MAX`.
 13. **An unauthenticated "own message" short-circuit.**
     `framing/validation.rs:174-180` returns `OwnPrivateMessage`, carrying
-    attacker-chosen AAD, before any AEAD or signature check.
+    attacker-chosen AAD, before any AEAD or signature check. emls reports
+    an own copy too (`Received::OwnMessage`), but only after the key
+    lookup has failed, only for application data, and with nothing from
+    the message but its epoch and the generation its sender data claims:
+    the caller is handed no content or AAD it could mistake for its own.
 14. **Virtual-clients feature only:** the operation-secret tree is
     advanced and persisted before the commit is validated, which burns a
     generation whenever the commit is then rejected.

@@ -187,17 +187,17 @@ impl Bob {
         let step = create_key_package(
             env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential: Credential::Basic {
+            KeyPackageParams::new(
+                SUITE,
+                Credential::Basic {
                     identity: b"bob".to_vec(),
                 },
-                signature_key: public,
-                capabilities: Capabilities::default(),
-                lifetime: FOREVER,
-                leaf_extensions: Extensions::default(),
-                extensions: Extensions::default(),
-            },
+                public,
+                FOREVER,
+            )
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default()),
         )
         .expect("starts");
         let key_package = drive(
@@ -242,10 +242,7 @@ impl Bob {
                 key_package: &self.key_package.key_package,
                 private: &self.key_package.private,
                 ratchet_tree: None,
-                policy: Policy {
-                    lifetime: LifetimePolicy::Skip,
-                    ..Policy::default()
-                },
+                policy: Policy::default().with_lifetime(LifetimePolicy::Skip),
             },
             &NoPsks,
         )
@@ -382,7 +379,10 @@ fn emls_opens_openmls_messages_from_kept_past_epochs() {
 
     let opened = open_in_group(&env, &group, &earlier).expect("a kept past epoch");
     assert_eq!(
-        (opened.sender_leaf_index.0, opened.application_data.as_slice()),
+        (
+            opened.sender_leaf_index.0,
+            opened.application_data.as_slice()
+        ),
         (0, &b"before"[..])
     );
     // And a message of the new epoch, both ways.

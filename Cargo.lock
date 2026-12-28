@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "emls"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls-codec",
  "emls-crypto",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "emls-codec"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls-codec-derive",
  "emls-test-vectors",
@@ -438,7 +438,7 @@ dependencies = [
 
 [[package]]
 name = "emls-codec-derive"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "emls-crypto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls-codec",
  "subtle",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "emls-crypto-rustcrypto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305",
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "emls-didwebvh"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls",
  "emls-codec",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "emls-didwebvh-verify"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bs58",
  "ed25519-dalek",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "emls-driver"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls",
  "emls-crypto",
@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "emls-extensions"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls",
  "emls-codec",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "emls-ratchet-tree-options"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls",
  "emls-codec",
@@ -545,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "emls-semiprivate"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls",
  "emls-codec",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "emls-targeted"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls",
  "emls-codec",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "emls-test-vectors"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls-crypto",
  "hex",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "emls-tree-health"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "emls",
  "emls-crypto",
@@ -591,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "emls-x509"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "der",
  "ed25519",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "emls-zero-trust"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "curve25519-dalek",
  "emls",

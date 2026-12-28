@@ -207,11 +207,9 @@ impl Member {
         rng: &mut TestRng,
         proposals: Vec<Proposal>,
     ) -> emls::Result<(MlsMessage, Option<MlsMessage>)> {
-        let options = CommitOptions {
-            proposals,
-            force_path: false,
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default()
+            .with_proposals(proposals)
+            .with_force_path(false);
         let step = self.group.commit(env, rng, options, &NoPsks)?;
         let out = drive(
             step,
@@ -237,15 +235,10 @@ fn key_package(
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential,
-            signature_key: device.public.clone(),
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, credential, device.public.clone(), MAX_LIFETIME)
+            .with_capabilities(capabilities())
+            .with_leaf_extensions(leaf_extensions())
+            .with_extensions(Extensions::default()),
     )
     .expect("starts");
     drive(
@@ -272,17 +265,17 @@ fn create(
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"webvh".to_vec(),
-            cipher_suite: suite,
+        CreateParams::new(
+            b"webvh".to_vec(),
+            suite,
             credential,
-            signature_key: device.public.clone(),
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions,
-            policy: Policy::default(),
-        },
+            device.public.clone(),
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(leaf_extensions())
+        .with_extensions(extensions)
+        .with_policy(Policy::default()),
     )?;
     let group = drive(
         step,
@@ -537,15 +530,14 @@ fn an_unauthorized_key_is_refused() {
     let step = create_key_package(
         &env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: bob.to_credential(CP).expect("encodes"),
-            signature_key: w.b.public.clone(),
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(
+            SUITE,
+            bob.to_credential(CP).expect("encodes"),
+            w.b.public.clone(),
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(leaf_extensions()),
     );
     let result = step.and_then(|s| {
         drive(
@@ -594,17 +586,16 @@ fn a_non_ed25519_suite_is_refused() {
     let step = Group::create(
         &env,
         rng,
-        CreateParams {
-            group_id: b"p256".to_vec(),
-            cipher_suite: CipherSuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256,
-            credential: alice.to_credential(CP).expect("encodes"),
-            signature_key: public,
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions: context(&record),
-            policy: Policy::default(),
-        },
+        CreateParams::new(
+            b"p256".to_vec(),
+            CipherSuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256,
+            alice.to_credential(CP).expect("encodes"),
+            public,
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(leaf_extensions())
+        .with_extensions(context(&record)),
     );
     let result = step.and_then(|s| {
         drive(
@@ -779,14 +770,11 @@ fn a_successor_credential_extends_the_log() {
         let step = a1.group.commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: heads,
-                leaf: Some(LeafChange {
-                    credential: Some(credential),
-                    ..LeafChange::default()
-                }),
-                ..CommitOptions::default()
-            },
+            CommitOptions::default()
+                .with_proposals(heads)
+                .with_leaf(Some(
+                    LeafChange::default().with_credential(Some(credential)),
+                )),
             &NoPsks,
         )?;
         let out = drive(
@@ -915,15 +903,14 @@ fn the_verifier_gets_the_callers_time() {
     let step = create_key_package(
         &at(EXPIRY),
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: bob.to_credential(CP).expect("encodes"),
-            signature_key: w.b.public.clone(),
-            capabilities: capabilities(),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: leaf_extensions(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(
+            SUITE,
+            bob.to_credential(CP).expect("encodes"),
+            w.b.public.clone(),
+            MAX_LIFETIME,
+        )
+        .with_capabilities(capabilities())
+        .with_leaf_extensions(leaf_extensions()),
     )
     .expect("starts");
     let refusal = drive(
@@ -978,14 +965,12 @@ fn the_verifier_gets_the_callers_time() {
         let step = a1.group.commit(
             &env,
             rng,
-            CommitOptions {
-                proposals: vec![set_heads(&[&v2])],
-                leaf: Some(LeafChange {
-                    credential: Some(v2.to_credential(CP).expect("encodes")),
-                    ..LeafChange::default()
-                }),
-                ..CommitOptions::default()
-            },
+            CommitOptions::default()
+                .with_proposals(vec![set_heads(&[&v2])])
+                .with_leaf(Some(
+                    LeafChange::default()
+                        .with_credential(Some(v2.to_credential(CP).expect("encodes"))),
+                )),
             &NoPsks,
         )?;
         drive(
@@ -1070,15 +1055,10 @@ fn a_did_webvh_credential_cannot_be_bound_in_a_multi_credential() {
         let result = create_key_package(
             &env,
             rng,
-            KeyPackageParams {
-                cipher_suite: SUITE,
-                credential,
-                signature_key: w.b.public.clone(),
-                capabilities,
-                lifetime: MAX_LIFETIME,
-                leaf_extensions: leaf_extensions(),
-                extensions: Extensions::default(),
-            },
+            KeyPackageParams::new(SUITE, credential, w.b.public.clone(), MAX_LIFETIME)
+                .with_capabilities(capabilities)
+                .with_leaf_extensions(leaf_extensions())
+                .with_extensions(Extensions::default()),
         )
         .and_then(|s| {
             drive(

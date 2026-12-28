@@ -145,12 +145,10 @@ fn env(registry: &Registry) -> Env<'_> {
 /// §12.1.8 leaves that to the application). Eight past epochs are kept, so
 /// resumption PSKs from the epochs the scripts name stay available.
 fn policy() -> Policy {
-    Policy {
-        lifetime: LifetimePolicy::Skip,
-        past_epochs: 8,
-        new_member_proposals: true,
-        ..Policy::default()
-    }
+    Policy::default()
+        .with_lifetime(LifetimePolicy::Skip)
+        .with_past_epochs(8)
+        .with_new_member_proposals(true)
 }
 
 /// Returns the operations of `suite`.
@@ -453,15 +451,10 @@ fn new_key_package(
     let step = create_key_package(
         env,
         &mut OsRandom,
-        KeyPackageParams {
-            cipher_suite: suite_id,
-            credential: basic(identity),
-            signature_key: key.public.clone(),
-            capabilities: Capabilities::default(),
-            lifetime: FOREVER,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(suite_id, basic(identity), key.public.clone(), FOREVER)
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default()),
     )?;
     let kp = drive(step, env, &mut OsRandom, &key.signer(ops))?;
     Ok((kp, key))
@@ -484,17 +477,11 @@ fn create_group(
     let step = Group::create(
         env,
         &mut OsRandom,
-        CreateParams {
-            group_id,
-            cipher_suite: suite_id,
-            credential,
-            signature_key: key.public.clone(),
-            capabilities: Capabilities::default(),
-            lifetime: FOREVER,
-            leaf_extensions: Extensions::default(),
-            extensions: group_extensions,
-            policy: policy(),
-        },
+        CreateParams::new(group_id, suite_id, credential, key.public.clone(), FOREVER)
+            .with_capabilities(Capabilities::default())
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(group_extensions)
+            .with_policy(policy()),
     )?;
     let created = drive(step, env, &mut OsRandom, &key.signer(ops))?;
     Ok((created.group, created.changes))
@@ -681,14 +668,12 @@ impl Member {
         old: Option<&Group>,
     ) -> Result<CommitOutput> {
         let ops = Self::ops(group)?;
-        let options = CommitOptions {
-            proposals: by_value,
-            include_cached: true,
-            force_path,
-            wire_format: handshake_format(self.encrypt_handshake),
-            ratchet_tree_in_welcome: !external_tree,
-            ..CommitOptions::default()
-        };
+        let options = CommitOptions::default()
+            .with_proposals(by_value)
+            .with_include_cached(true)
+            .with_force_path(force_path)
+            .with_wire_format(handshake_format(self.encrypt_handshake))
+            .with_ratchet_tree_in_welcome(!external_tree);
         let step = group.commit(env, &mut OsRandom, options, &self.psks(old))?;
         let out = drive(step, env, &mut OsRandom, &self.key.signer(ops))?;
         let changes = group.stage(&out.staged)?;
@@ -953,21 +938,18 @@ impl Handles {
             &mut OsRandom,
             &group_info,
             tree.as_ref(),
-            ExternalJoinParams {
-                credential: basic(&req.identity),
-                signature_key: key.public.clone(),
-                capabilities: Capabilities::default(),
-                leaf_extensions: Extensions::default(),
-                resync,
-                authenticated_data: Vec::new(),
-                policy: policy(),
-                pending: Vec::new(),
-                psks: psk_ids,
-                encryption_key_seed: None,
-                first_path_secret: None,
-                external_init: None,
-                proposals: Vec::new(),
-            },
+            ExternalJoinParams::new(basic(&req.identity), key.public.clone())
+                .with_capabilities(Capabilities::default())
+                .with_leaf_extensions(Extensions::default())
+                .with_resync(resync)
+                .with_authenticated_data(Vec::new())
+                .with_policy(policy())
+                .with_pending(Vec::new())
+                .with_psks(psk_ids)
+                .with_encryption_key_seed(None)
+                .with_first_path_secret(None)
+                .with_external_init(None)
+                .with_proposals(Vec::new()),
             &Psks {
                 external: &psks,
                 old: None,

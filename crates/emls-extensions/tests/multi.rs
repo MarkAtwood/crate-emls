@@ -133,17 +133,11 @@ fn create(
     let step = Group::create(
         env,
         rng,
-        CreateParams {
-            group_id: b"multi".to_vec(),
-            cipher_suite: SUITE,
-            credential,
-            signature_key: public,
-            capabilities: capabilities(&[SUITE, P256]),
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-            policy: Policy::default(),
-        },
+        CreateParams::new(b"multi".to_vec(), SUITE, credential, public, MAX_LIFETIME)
+            .with_capabilities(capabilities(&[SUITE, P256]))
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default())
+            .with_policy(Policy::default()),
     )?;
     let group = drive(
         step,
@@ -171,15 +165,10 @@ fn add_bob(
     let step = create_key_package(
         env,
         rng,
-        KeyPackageParams {
-            cipher_suite: SUITE,
-            credential: basic("bob"),
-            signature_key: bob_public,
-            capabilities,
-            lifetime: MAX_LIFETIME,
-            leaf_extensions: Extensions::default(),
-            extensions: Extensions::default(),
-        },
+        KeyPackageParams::new(SUITE, basic("bob"), bob_public, MAX_LIFETIME)
+            .with_capabilities(capabilities)
+            .with_leaf_extensions(Extensions::default())
+            .with_extensions(Extensions::default()),
     )
     .expect("starts");
     let kp = drive(
@@ -195,10 +184,7 @@ fn add_bob(
     let step = alice.commit(
         env,
         rng,
-        CommitOptions {
-            proposals: vec![Proposal::Add(Box::new(kp.key_package))],
-            ..CommitOptions::default()
-        },
+        CommitOptions::default().with_proposals(vec![Proposal::Add(Box::new(kp.key_package))]),
         &NoPsks,
     )?;
     drive(
@@ -588,13 +574,9 @@ fn a_multi_credential_is_replaced_only_by_its_successor() {
         let step = alice.commit(
             &env,
             rng,
-            CommitOptions {
-                leaf: Some(LeafChange {
-                    credential: Some(credential),
-                    ..LeafChange::default()
-                }),
-                ..CommitOptions::default()
-            },
+            CommitOptions::default().with_leaf(Some(
+                LeafChange::default().with_credential(Some(credential)),
+            )),
             &NoPsks,
         )?;
         drive(
